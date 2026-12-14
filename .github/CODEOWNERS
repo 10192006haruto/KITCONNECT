@@ -1,0 +1,16 @@
+# 担当者が決まった行の GitHub ユーザー名を置き換え、コメントを外す。
+# 担当者にはリポジトリへの書き込み権限が必要。
+
+# フロントエンド
+# /frontend/                          @frontend-owner
+
+# バックエンド
+# /backend/                           @backend-owner
+
+# GitHub の共通設定
+# /.github/                           @github-settings-owner
+
+# CI は各領域の担当者へレビューを依頼する。
+# 個別のパスは、共通設定のルールより後ろに置く。
+# /.github/workflows/ci.yml           @frontend-owner
+# /.github/workflows/backend-ci.yml   @backend-owner
