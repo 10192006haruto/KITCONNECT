@@ -16,7 +16,17 @@ function checkIdeaPosts() {
   lock.waitLock(10000);
   try {
     const { settings, ideas } = openIdeaCheckSheets(spreadsheetId);
-    const { guideId, checkpoint, guildId } = readIdeaCheckSettings(settings);
+    const { guideId, checkpoint, guildId, announcementChannelId } =
+      readIdeaCheckSettings(settings);
+    const discord = {
+      guildId,
+      channelId,
+      announcementChannelId: readIdeaCheckId(
+        announcementChannelId,
+        "Settings の announcement_channel_id",
+      ),
+      worker,
+    };
     const afterMessageId = checkpoint?.id || guideId;
 
     const messages = fetchNewIdeaCheckMessages(
@@ -31,11 +41,7 @@ function checkIdeaPosts() {
 
     if (messages.length > 0) {
       // Advance the checkpoint only after the discussion artifacts are saved.
-      prepareIdeaCheckDiscussions(ideas, candidates, {
-        guildId,
-        channelId,
-        worker,
-      });
+      prepareIdeaCheckDiscussions(ideas, candidates, discord);
       writeIdeaCheckCheckpoint(
         settings,
         checkpoint,

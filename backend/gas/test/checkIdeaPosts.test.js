@@ -4,8 +4,8 @@ const path = require("node:path");
 const vm = require("node:vm");
 const test = require("node:test");
 const sid = (n) => String(1580000000000000000n + BigInt(n));
-const [guildId, ideaChannel, botId, userId, guide, ideaId, otherId, replyId, noticeId, announceId] =
-  Array.from({ length: 10 }, (_, i) => sid(i));
+const [guildId, ideaChannel, botId, userId, guide, ideaId, otherId, replyId, noticeId, announceId, announceChannel] =
+  Array.from({ length: 11 }, (_, i) => sid(i));
 const sourceDirectory = path.join(__dirname, "../src");
 const sources = fs.readdirSync(sourceDirectory)
   .filter((file) => file.endsWith(".js"))
@@ -20,25 +20,34 @@ function harness({
   workerStatus = 200,
   threadError = null,
   threadParentId = ideaChannel,
+  announcementChannelId = announceChannel,
+  ideaContent = "ラズパイ体験会 @everyone <@" + sid(77) + ">",
+  reorderOnThreadCreation = false,
 } = {}) {
   const settings = [
     ["key", "value"], ["guild_id", guildId],
     ["guide_message_id", guide], ["last_idea_message_id", ""],
   ];
+  if (announcementChannelId) {
+    settings.push(["announcement_channel_id", announcementChannelId]);
+  }
   const ideas = [["idea_id", "author_id", "status", "created_at", "thread_id", "initial_notice_id", "announcement_message_id"]];
   const message = (id, fields = {}) => ({
     id, timestamp: "2026-12-17T12:00:00.000Z", type: 0, author: { id: userId },
-    content: "ラズパイ体験会 @everyone <@" + sid(77) + ">",
+    content: ideaContent,
     ...fields,
   });
   const entries = new Map([
     [ideaChannel, [
-      message(replyId, { type: 19 }),
+      message(replyId, { type: 6 }),
       message(otherId, { author: { id: botId, bot: true } }),
       message(ideaId), message(guide),
     ]],
     [ideaId, []],
   ]);
+  if (announcementChannelId && announcementChannelId !== ideaChannel) {
+    entries.set(announcementChannelId, []);
+  }
   const postCounts = { thread: 0, notice: 0, announce: 0 };
   let madeThread = false;
   let lockReleases = 0;
@@ -122,7 +131,7 @@ function harness({
       }
       if (method === "POST" && pathname.endsWith("/threads")) {
         assert.equal(pathname, `/channels/${ideaChannel}/messages/${ideaId}/threads`);
-        assert.match(payload.name, /^ラズパイ体験会/);
+        assert.equal(payload.name, ideaContent.slice(0, 100).trim());
         if (threadError) {
           const { status, code } = threadError;
           threadError = null;
@@ -131,22 +140,30 @@ function harness({
         if (madeThread) return response(400, { code: 160004 });
         madeThread = true;
         postCounts.thread++;
+        if (reorderOnThreadCreation) {
+          ideas.splice(1, 0, [otherId, userId, "OPEN", "2026-12-17T12:00:00.000Z", "", "", ""]);
+        }
         return response(201, { id: ideaId });
       }
       const channel = pathname.split("/")[2];
       if (block && channel === ideaChannel) return response(403, { code: 40333 });
       const messages = entries.get(channel);
       if (method === "GET") return response(200, messages);
-      assert.ok(channel === ideaChannel || channel === ideaId);
-      const announcement = channel === ideaChannel;
+      assert.ok(channel === announcementChannelId || channel === ideaId);
+      const announcement = channel === announcementChannelId;
       const action = announcement ? "announce" : "notice";
       const body = payload;
       assert.equal(body.enforce_nonce, true);
       assert.ok(!body.content.includes(`<@${sid(77)}>`));
-      assert.deepEqual(body.allowed_mentions, announcement ? {parse:[]} : {parse:["everyone"],users:[userId]});
+      assert.ok(body.content.length <= 2000);
+      assert.deepEqual(body.allowed_mentions, announcement ? {parse:["everyone"]} : {parse:["everyone"],users:[userId]});
       if (announcement) {
-        assert.ok(!body.content.includes("@everyone"));
-        assert.equal(body.components[0].components[0].custom_id, `interested:${ideaId}`);
+        assert.match(body.content, /^@everyone /);
+        assert.equal(body.content.match(/@everyone/g).length, 1);
+        assert.equal(body.components[0].components[0].custom_id, `interest:${ideaId}`);
+      } else {
+        assert.match(body.content, new RegExp(`@here <@${userId}>`));
+        assert.doesNotMatch(body.content, /@everyone/);
       }
       postCounts[action]++;
       const sent = message(announcement ? announceId : noticeId, {
@@ -164,20 +181,71 @@ function harness({
     run: () => context.checkIdeaPosts(),
     record: () => context.recordIdeaPosts(),
     ideas,
+    entries,
     checkpoint: () => settings.find(([key]) => key === "last_idea_message_id")[1],
     postCounts,
     lockReleases: () => lockReleases,
   };
 }
 
-test("posts the announcement in the idea channel without separate channel settings", () => {
-  const h = harness();
+test("creates a thread for a title-only idea and announces it in the configured channel", () => {
+  const h = harness({ ideaContent: "ラズパイ体験会" });
   assert.equal(h.run().length, 1);
   assert.deepEqual(h.ideas[1], [ideaId, userId, "OPEN", "2026-12-17T12:00:00.000Z", ideaId, noticeId, announceId]);
+  assert.equal(h.entries.get(ideaId)[0].content.includes("ラズパイ体験会"), true);
+  assert.equal(h.entries.get(announceChannel)[0].content.includes("ラズパイ体験会"), true);
   assert.equal(h.checkpoint(), replyId);
   assert.equal(h.run().length, 0);
-  assert.equal(h.checkpoint(), announceId);
+  assert.equal(h.checkpoint(), replyId);
+  assert.deepEqual(h.postCounts, { thread: 1, notice: 1, announce: 1 });
+});
+
+test("permits using the idea channel as an explicitly configured announcement channel", () => {
+  const h = harness({ announcementChannelId: ideaChannel });
+  assert.equal(h.run().length, 1);
+  assert.equal(h.entries.get(ideaChannel)[0].id, announceId);
   assert.equal(h.run().length, 0);
+  assert.equal(h.checkpoint(), announceId);
+  assert.deepEqual(h.postCounts, { thread: 1, notice: 1, announce: 1 });
+});
+
+test("can record ideas but requires an explicit announcement channel before discussion setup", () => {
+  const h = harness({ announcementChannelId: null });
+  assert.throws(h.run, /Settings の announcement_channel_id/);
+  assert.equal(h.ideas.length, 1);
+  assert.equal(h.record().length, 1);
+  assert.equal(h.checkpoint(), "");
+  assert.deepEqual(h.postCounts, { thread: 0, notice: 0, announce: 0 });
+});
+
+test("fits mention-heavy excerpts in both Discord messages while keeping both links", () => {
+  const h = harness({ ideaContent: "@".repeat(900) });
+  assert.equal(h.run().length, 1);
+  const notice = h.entries.get(ideaId)[0].content;
+  const announcement = h.entries.get(announceChannel)[0].content;
+  assert.ok(notice.includes("…\n"));
+  assert.ok(announcement.includes("…\n"));
+  assert.ok(notice.endsWith(`元の投稿 <https://discord.com/channels/${guildId}/${ideaChannel}/${ideaId}>`));
+  assert.ok(announcement.endsWith(`議論用スレッド <https://discord.com/channels/${guildId}/${ideaId}>`));
+  assert.equal(h.checkpoint(), replyId);
+});
+
+test("finds the idea row again after a sheet reorder during the Discord request", () => {
+  const h = harness({ reorderOnThreadCreation: true });
+  assert.equal(h.run().length, 1);
+  assert.equal(h.ideas[1][0], otherId);
+  assert.deepEqual(h.ideas[1].slice(4), ["", "", ""]);
+  assert.equal(h.ideas[2][0], ideaId);
+  assert.deepEqual(h.ideas[2].slice(4), [ideaId, noticeId, announceId]);
+});
+
+test("recognizes the old button ID when completing a failed announcement save", () => {
+  const h = harness({ failColumn: "announcement_message_id" });
+  assert.throws(h.run, /simulated sheet write failure/);
+  h.entries.get(announceChannel)[0].components[0].components[0].custom_id =
+    `interested:${ideaId}`;
+  assert.equal(h.run().length, 0);
+  assert.equal(h.ideas[1][6], announceId);
   assert.deepEqual(h.postCounts, { thread: 1, notice: 1, announce: 1 });
 });
 
@@ -187,8 +255,7 @@ for (const column of ["thread_id", "initial_notice_id", "announcement_message_id
     assert.throws(h.run, /simulated sheet write failure/);
     assert.equal(h.checkpoint(), "");
     assert.equal(h.run().length, 0);
-    const latestMessage = column === "announcement_message_id" ? announceId : replyId;
-    assert.equal(h.checkpoint(), latestMessage);
+    assert.equal(h.checkpoint(), replyId);
     assert.deepEqual(h.postCounts, { thread: 1, notice: 1, announce: 1 });
   });
 }

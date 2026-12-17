@@ -49,15 +49,16 @@ function getIdeaCheckTable(spreadsheet, name, requiredColumns) {
 function readIdeaCheckSettings({ sheet, columns }) {
   const [, ...rows] = sheet.getDataRange().getValues();
   const settings = new Map();
-  const requiredKeys = [
+  const settingKeys = [
     "guild_id",
+    "announcement_channel_id",
     "guide_message_id",
     "last_idea_message_id",
   ];
 
   rows.forEach((row, index) => {
     const key = row[columns.key];
-    if (!requiredKeys.includes(key)) {
+    if (!settingKeys.includes(key)) {
       return;
     }
     if (settings.has(key)) {
@@ -84,6 +85,7 @@ function readIdeaCheckSettings({ sheet, columns }) {
     guideId,
     checkpoint,
     guildId: settingId("guild_id"),
+    announcementChannelId: settings.get("announcement_channel_id")?.value,
   };
 }
 
@@ -170,8 +172,19 @@ function getIdeaCheckRecords({ sheet, columns }) {
   ]));
 }
 
-function saveIdeaCheckArtifact({ sheet, columns }, rowNumber, column, value) {
+function saveIdeaCheckArtifact(ideas, ideaId, record, column, value) {
+  const { sheet, columns } = ideas;
   const id = readIdeaCheckId(value, `Ideas の ${column}`);
+  let { rowNumber } = record;
+  // A sheet editor can reorder rows while the Discord request is in flight.
+  const [[currentIdeaId]] = sheet.getRange(rowNumber, columns.idea_id + 1).getValues();
+  if (currentIdeaId !== ideaId) {
+    rowNumber = getIdeaCheckRecords(ideas).get(ideaId)?.rowNumber;
+    if (!rowNumber) {
+      throw new Error(`Ideas に元投稿 ${ideaId} の行がありません。`);
+    }
+    record.rowNumber = rowNumber;
+  }
   sheet.getRange(rowNumber, columns[column] + 1).setNumberFormat("@").setValue(id);
   SpreadsheetApp.flush();
   return id;
