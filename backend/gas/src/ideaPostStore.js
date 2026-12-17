@@ -1,0 +1,178 @@
+function openIdeaCheckSheets(spreadsheetId) {
+  const spreadsheet = SpreadsheetApp.openById(spreadsheetId);
+  const settings = getIdeaCheckTable(spreadsheet, "Settings", [
+    "key",
+    "value",
+  ]);
+  const ideas = getIdeaCheckTable(spreadsheet, "Ideas", [
+    "idea_id",
+    "author_id",
+    "status",
+    "created_at",
+    "thread_id",
+    "initial_notice_id",
+    "announcement_message_id",
+  ]);
+  return { settings, ideas };
+}
+
+function readIdeaCheckId(value, field) {
+  const id = typeof value === "string" ? value.trim() : "";
+  if (!isIdeaCheckDiscordId(id)) {
+    throw new Error(
+      `${field} にDiscord IDを書式なしテキストで設定してください。`,
+    );
+  }
+  return id;
+}
+
+function getIdeaCheckTable(spreadsheet, name, requiredColumns) {
+  const sheet = spreadsheet.getSheetByName(name);
+  if (!sheet) {
+    throw new Error(`${name} シートを作成してください。`);
+  }
+
+  const width = sheet.getLastColumn();
+  const headings =
+    width > 0 ? sheet.getRange(1, 1, 1, width).getValues()[0] : [];
+  const columns = {};
+  for (const heading of requiredColumns) {
+    const column = headings.indexOf(heading);
+    if (column === -1 || column !== headings.lastIndexOf(heading)) {
+      throw new Error(`${name} の1行目に ${heading} 列を1つ設定してください。`);
+    }
+    columns[heading] = column;
+  }
+  return { sheet, columns, width };
+}
+
+function readIdeaCheckSettings({ sheet, columns }) {
+  const [, ...rows] = sheet.getDataRange().getValues();
+  const settings = new Map();
+  const requiredKeys = [
+    "guild_id",
+    "guide_message_id",
+    "last_idea_message_id",
+  ];
+
+  rows.forEach((row, index) => {
+    const key = row[columns.key];
+    if (!requiredKeys.includes(key)) {
+      return;
+    }
+    if (settings.has(key)) {
+      throw new Error(`Settings に ${key} が重複しています。`);
+    }
+    settings.set(key, { value: row[columns.value], rowNumber: index + 2 });
+  });
+
+  const settingId = (key) =>
+    readIdeaCheckId(settings.get(key)?.value, `Settings の ${key}`);
+  const guideId = settingId("guide_message_id");
+  const storedCheckpoint = settings.get("last_idea_message_id");
+  const checkpoint = storedCheckpoint && {
+    rowNumber: storedCheckpoint.rowNumber,
+    id:
+      storedCheckpoint.value === ""
+        ? ""
+        : readIdeaCheckId(
+            storedCheckpoint.value,
+            "Settings の last_idea_message_id",
+          ),
+  };
+  return {
+    guideId,
+    checkpoint,
+    guildId: settingId("guild_id"),
+  };
+}
+
+function appendIdeaCheckPosts({ sheet, columns, width }, candidates) {
+  if (candidates.length === 0) {
+    return [];
+  }
+
+  const lastRow = sheet.getLastRow();
+  const savedIds = new Set();
+  if (lastRow > 1) {
+    const ids = sheet
+      .getRange(2, columns.idea_id + 1, lastRow - 1, 1)
+      .getValues();
+    for (const [value] of ids) {
+      if (value !== "") {
+        savedIds.add(readIdeaCheckId(value, "Ideas の idea_id"));
+      }
+    }
+  }
+
+  const rows = [];
+  const saved = [];
+  for (const message of candidates) {
+    if (savedIds.has(message.id)) {
+      continue;
+    }
+    const row = Array(width).fill("");
+    row[columns.idea_id] = message.id;
+    row[columns.author_id] = message.author.id;
+    row[columns.status] = "OPEN";
+    row[columns.created_at] = new Date(message.timestamp).toISOString();
+    rows.push(row);
+    saved.push({ messageId: message.id, authorId: message.author.id });
+    savedIds.add(message.id);
+  }
+
+  if (rows.length > 0) {
+    const firstRow = lastRow + 1;
+    ensureIdeaCheckRows(sheet, lastRow + rows.length);
+    for (const column of [
+      columns.idea_id,
+      columns.author_id,
+      columns.created_at,
+    ]) {
+      sheet.getRange(firstRow, column + 1, rows.length, 1).setNumberFormat("@");
+    }
+    sheet.getRange(firstRow, 1, rows.length, width).setValues(rows);
+    SpreadsheetApp.flush();
+  }
+  return saved;
+}
+
+function writeIdeaCheckCheckpoint({ sheet, columns }, checkpoint, messageId) {
+  const row = checkpoint?.rowNumber ?? sheet.getLastRow() + 1;
+  if (!checkpoint) {
+    ensureIdeaCheckRows(sheet, row);
+    sheet.getRange(row, columns.key + 1).setValue("last_idea_message_id");
+  }
+  sheet
+    .getRange(row, columns.value + 1)
+    .setNumberFormat("@")
+    .setValue(messageId);
+  SpreadsheetApp.flush();
+}
+
+function ensureIdeaCheckRows(sheet, lastRequiredRow) {
+  const maxRows = sheet.getMaxRows();
+  if (lastRequiredRow > maxRows) {
+    sheet.insertRowsAfter(maxRows, lastRequiredRow - maxRows);
+  }
+}
+
+function getIdeaCheckRecords({ sheet, columns }) {
+  const [, ...rows] = sheet.getDataRange().getValues();
+  return new Map(rows.map((row, index) => [
+    row[columns.idea_id],
+    {
+      rowNumber: index + 2,
+      threadId: row[columns.thread_id],
+      initialNoticeId: row[columns.initial_notice_id],
+      announcementMessageId: row[columns.announcement_message_id],
+    },
+  ]));
+}
+
+function saveIdeaCheckArtifact({ sheet, columns }, rowNumber, column, value) {
+  const id = readIdeaCheckId(value, `Ideas の ${column}`);
+  sheet.getRange(rowNumber, columns[column] + 1).setNumberFormat("@").setValue(id);
+  SpreadsheetApp.flush();
+  return id;
+}

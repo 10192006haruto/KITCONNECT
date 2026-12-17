@@ -67,6 +67,36 @@ GASエディタ上で `healthCheck` を実行し、ログに以下が出力さ�
 KITCONNECT GAS is running!
 ```
 
+### 既存のWorkerでアイデア投稿を記録する
+
+開発用Workerが `/internal/discord/idea-messages` を公開している場合は、GASエディタから `recordIdeaPosts` を実行する。同じGASプロジェクトに `recordIdeaPosts.js`、`checkIdeaPosts.js`、`ideaPostStore.js`、`ideaPostDiscord.js`、`discordWorker.js` を反映する。
+
+GASのスクリプト プロパティは `DISCORD_WORKER_BASE_URL`、`GAS_TO_WORKER_SECRET`、`SPREADSHEET_ID` を使う。取得対象はWorker側で設定済みのチャンネル。対象投稿を `Ideas` に記録し、再実行時は元投稿IDで重複を判定する。取得位置の更新はスレッド作成と案内まで完了する `checkIdeaPosts` が行う。
+
+### アイデア投稿の登録・スレッド作成・告知を確認する
+
+実行する関数は `checkIdeaPosts`。GASエディタへ手動で反映する場合は、`checkIdeaPosts.js`、`ideaPostStore.js`、`ideaPostDiscord.js`、`ideaPostDiscussion.js`、`discordWorker.js` を同じGASプロジェクトに入れる。GASは開発用Workerを通じてDiscord APIを利用する。 [Worker連携仕様](be1-worker-handoff.md)
+
+開発用GASの「プロジェクトの設定 → スクリプト プロパティ」に以下を設定する。
+
+| プロパティ | 値 |
+| --- | --- |
+| `DISCORD_WORKER_BASE_URL` | デプロイ済みの開発用WorkerのHTTPSベースURL |
+| `GAS_TO_WORKER_SECRET` | 開発用WorkerでGASからの認証に使う共有シークレットと同じ値 |
+| `DISCORD_IDEA_CHANNEL_ID` | `#これやりたい！` のチャンネルID |
+| `SPREADSHEET_ID` | `Settings` と `Ideas` が入った開発用スプレッドシートのID |
+
+シートの列は [データベース仕様](database.md) に沿って用意する。`Settings` に `guild_id` と `guide_message_id` を書式なしテキストで設定する。`last_idea_message_id` が空欄または未登録なら、ガイドより後の投稿を対象とする。
+
+Botには [チャンネルごとの権限](discord-permissions.md) を付ける。投稿内容を案内に引き継ぐには Message Content Intent を有効にする。
+
+1. 開発用サーバーで「ラズパイ体験会」などの通常投稿を1件送り、`checkIdeaPosts` を実行する。
+2. `Ideas` に元投稿IDと発案者IDが登録され、`thread_id`・`initial_notice_id`・`announcement_message_id` が記録されることを確認する。
+3. 元投稿から公開スレッドが作られ、スレッドに発案者と `@here` への案内、`#これやりたい！` に「気になる」ボタン付き投稿がそれぞれ1件届くことを確認する。
+4. 再実行して、案内、告知、スレッドが増えないことを確認する。
+
+処理に失敗した場合は取得位置を進めない。再実行時は保存済みのIDとDiscord上の投稿を確認して続ける。取得位置より前の投稿は処理対象から外す。ボタンの識別子は `interested:<元投稿ID>`。押下後の参加処理は #18 と #23 の連携が必要。
+
 ## 4. Cloudflare Workers開発環境の構築
 
 リポジトリのルートから実行する。
