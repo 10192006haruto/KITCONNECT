@@ -67,6 +67,20 @@ GASエディタ上で `healthCheck` を実行し、ログに以下が出力さ�
 KITCONNECT GAS is running!
 ```
 
+### アイデア投稿をスプレッドシートに記録する
+
+開発用GASの「プロジェクトの設定 → スクリプト プロパティ」に以下を設定する。
+
+| プロパティ | 値 |
+| --- | --- |
+| `DISCORD_BOT_TOKEN` | 開発用Botのトークン |
+| `DISCORD_IDEA_CHANNEL_ID` | `#これやりたい！` のチャンネルID |
+| `SPREADSHEET_ID` | `Settings` と `Ideas` が入った開発用スプレッドシートのID |
+
+スプレッドシートの列は [データベース仕様](database.md) に沿って用意する。`Settings` の `guide_message_id` に案内投稿のIDを書式なしテキストで入力する。`last_idea_message_id` が空欄か未登録の場合、案内投稿より後を取得する。取得位置は記録が終わるとGASが更新する。
+
+「ラズパイ触ってみたい！」などの通常投稿と、Botの投稿や返信を開発チャンネルに混ぜる。GASエディタで `checkIdeaPosts` を実行し、対象の投稿だけが `Ideas` に追加されることを確認する。新規行には `idea_id`、`author_id`、`status`（`OPEN`）、`created_at` が入る。同じ状態で再実行し、行が増えなければ確認完了。
+
 ## 4. Cloudflare Workers開発環境の構築
 
 リポジトリのルートから実行する。
