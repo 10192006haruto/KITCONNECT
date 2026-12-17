@@ -1,10 +1,18 @@
 import { checkDiscordApi } from "./discord-api";
+import { sendGasAction } from "./gas-api";
+import { parseIdeaInteraction } from "./interaction";
+import { updateInteractionResponse } from "./interaction-response";
 
 interface WorkerEnv extends Env {
   DISCORD_PUBLIC_KEY: string;
   DISCORD_BOT_TOKEN?: string;
   DISCORD_IDEA_CHANNEL_ID?: string;
   GAS_TO_WORKER_SECRET?: string;
+  GAS_WEB_APP_URL?: string;
+  INTERNAL_SHARED_SECRET?: string;
+  DISCORD_GUILD_ID?: string;
+  DISCORD_APPLICATION_ID?: string;
+  INTERACTIONS_TEST_MODE?: string;
 }
 
 // 16進数文字列をバイト列に変換する
@@ -56,7 +64,7 @@ async function verifyDiscordSignature(
 }
 
 export default {
-  async fetch(request, env): Promise<Response> {
+  async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
 
     if (url.pathname === "/internal/discord/idea-messages") {
@@ -135,6 +143,87 @@ export default {
       console.log("Discord PING received.");
 
       return Response.json({ type: 1 });
+    }
+
+    const action = parseIdeaInteraction(interaction);
+
+    if (action) {
+      if (env.INTERACTIONS_TEST_MODE !== "true") {
+        return Response.json({
+          type: 4,
+          data: {
+            content: "現在、この操作は利用できません。",
+            flags: 64,
+          },
+        });
+      }
+
+      const timestampMs = Number(timestamp) * 1000;
+
+      if (
+        !/^\d{1,12}$/.test(timestamp) ||
+        Math.abs(Date.now() - timestampMs) > 300000
+      ) {
+        return new Response("Expired request", {
+          status: 401,
+        });
+      }
+
+      if (
+        !env.DISCORD_GUILD_ID ||
+        action.guild_id !== env.DISCORD_GUILD_ID
+      ) {
+        return new Response("Forbidden", {
+          status: 403,
+        });
+      }
+
+      if (
+        typeof interaction !== "object" ||
+        interaction === null ||
+        !("application_id" in interaction) ||
+        !("token" in interaction) ||
+        typeof interaction.application_id !== "string" ||
+        interaction.application_id !== env.DISCORD_APPLICATION_ID ||
+        typeof interaction.token !== "string" ||
+        interaction.token.length === 0 ||
+        interaction.token.length > 512
+      ) {
+        return new Response("Invalid interaction", {
+          status: 400,
+        });
+      }
+
+      const applicationId = interaction.application_id;
+      const token = interaction.token;
+
+      ctx.waitUntil(
+        (async () => {
+          try {
+            const result = await sendGasAction(env, action);
+
+            const content = result.success
+              ? "✅ 接続テスト成功！操作データをGASで受信しました。"
+              : "❌ 接続テストに失敗しました。";
+
+            await updateInteractionResponse(
+              applicationId,
+              token,
+              content,
+            );
+          } catch {
+            console.error("Interaction processing failed.");
+          }
+        })(),
+      );
+
+      // 本人だけに表示される遅延応答
+      return Response.json({
+        type: 5,
+        data: {
+          flags: 64,
+        },
+      });
     }
 
     return new Response("Unsupported interaction type", {
