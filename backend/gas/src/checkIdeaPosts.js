@@ -1,9 +1,14 @@
 function checkIdeaPosts() {
   const properties = PropertiesService.getScriptProperties();
   const worker = readDiscordWorkerConfig(properties);
-  const channelId = readIdeaCheckProperty(properties, "DISCORD_IDEA_CHANNEL_ID");
+  const channelId = readIdeaCheckProperty(
+    properties,
+    "DISCORD_IDEA_CHANNEL_ID",
+  );
   if (!isIdeaCheckDiscordId(channelId)) {
-    throw new Error("DISCORD_IDEA_CHANNEL_ID にDiscordのチャンネルIDを設定してください。");
+    throw new Error(
+      "DISCORD_IDEA_CHANNEL_ID にDiscordのチャンネルIDを設定してください。",
+    );
   }
   const spreadsheetId = readIdeaCheckProperty(properties, "SPREADSHEET_ID");
 
