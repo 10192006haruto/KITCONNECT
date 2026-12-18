@@ -1,10 +1,19 @@
 function openIdeaCheckSheets(spreadsheetId) {
   const spreadsheet = SpreadsheetApp.openById(spreadsheetId);
-  const settings = getIdeaCheckTable(spreadsheet, "Settings", [
+  const settings = openIdeaCheckSettings(spreadsheet);
+  const ideas = openIdeaCheckIdeas(spreadsheet);
+  return { settings, ideas };
+}
+
+function openIdeaCheckSettings(spreadsheet) {
+  return getIdeaCheckTable(spreadsheet, "Settings", [
     "key",
     "value",
   ]);
-  const ideas = getIdeaCheckTable(spreadsheet, "Ideas", [
+}
+
+function openIdeaCheckIdeas(spreadsheet) {
+  return getIdeaCheckTable(spreadsheet, "Ideas", [
     "idea_id",
     "author_id",
     "status",
@@ -12,7 +21,6 @@ function openIdeaCheckSheets(spreadsheetId) {
     "thread_id",
     "initial_notice_id",
   ]);
-  return { settings, ideas };
 }
 
 function readIdeaCheckId(value, field) {

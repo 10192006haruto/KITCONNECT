@@ -50,6 +50,7 @@ function harness({
   const postCounts = { thread: 0, notice: 0 };
   let madeThread = false;
   let lockReleases = 0;
+  let ideaSheetReads = 0;
   const ids = {
     SPREADSHEET_ID: "sheet",
     DISCORD_IDEA_CHANNEL_ID: ideaChannel,
@@ -100,7 +101,10 @@ function harness({
   }
   const context = vm.createContext({
     PropertiesService: { getScriptProperties: () => ({ getProperty: (key) => ids[key] }) },
-    SpreadsheetApp: { openById: () => ({ getSheetByName: (name) => wrap(name === "Ideas" ? ideas : settings) }), flush() {} },
+    SpreadsheetApp: { openById: () => ({ getSheetByName: (name) => {
+      if (name === "Ideas") ideaSheetReads++;
+      return wrap(name === "Ideas" ? ideas : settings);
+    } }), flush() {} },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() { lockReleases++; } }) },
     console: { log() {} },
     UrlFetchApp: { fetch(url, options) {
@@ -179,6 +183,7 @@ function harness({
     checkpoint: () => settings.find(([key]) => key === "last_idea_message_id")[1],
     postCounts,
     lockReleases: () => lockReleases,
+    ideaSheetReads: () => ideaSheetReads,
   };
 }
 
@@ -326,4 +331,40 @@ test("preserves Discord errors from the deployed read route without writing a ro
   assert.equal(h.ideas.length, 1);
   assert.equal(h.checkpoint(), "");
   assert.equal(h.lockReleases(), 1);
+});
+
+
+test("skips Ideas sheet when no new messages exist", () => {
+  const h = harness();
+  h.entries.set(ideaChannel,
+    h.entries.get(ideaChannel).filter(m => m.id === guide)
+  );
+
+  assert.equal(h.run().length, 0);
+  assert.equal(h.ideaSheetReads(), 0);
+  assert.equal(h.checkpoint(), "");
+  assert.equal(h.lockReleases(), 1);
+});
+
+test("skips Ideas sheet for bot and system messages", () => {
+  const h = harness();
+  h.entries.set(ideaChannel,
+    h.entries.get(ideaChannel).filter(m => m.id !== ideaId)
+  );
+
+  assert.equal(h.run().length, 0);
+  assert.equal(h.ideaSheetReads(), 0);
+  assert.equal(h.checkpoint(), replyId);
+  assert.deepEqual(h.postCounts, { thread: 0, notice: 0 });
+});
+
+test("reads Ideas only when a new idea exists", () => {
+  const h = harness();
+
+  assert.equal(h.run().length, 1);
+  assert.equal(h.ideaSheetReads(), 1);
+
+  assert.equal(h.run().length, 0);
+  assert.equal(h.ideaSheetReads(), 1);
+  assert.deepEqual(h.postCounts, { thread: 1, notice: 1 });
 });
