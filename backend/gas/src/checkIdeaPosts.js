@@ -15,7 +15,8 @@ function checkIdeaPosts() {
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
-    const { settings, ideas } = openIdeaCheckSheets(spreadsheetId);
+    const spreadsheet = SpreadsheetApp.openById(spreadsheetId);
+    const settings = openIdeaCheckSettings(spreadsheet);
     const { guideId, checkpoint, guildId } = readIdeaCheckSettings(settings);
     const afterMessageId = checkpoint?.id || guideId;
 
@@ -27,15 +28,20 @@ function checkIdeaPosts() {
     const candidates = messages.filter((message) =>
       isIdeaCheckCandidate(message, guideId),
     );
-    const saved = appendIdeaCheckPosts(ideas, candidates);
+    let saved = [];
 
-    if (messages.length > 0) {
+    if (candidates.length > 0) {
+      const ideas = openIdeaCheckIdeas(spreadsheet);
+      saved = appendIdeaCheckPosts(ideas, candidates);
       // Advance the checkpoint only after saving the thread and initial notice.
       prepareIdeaCheckDiscussions(ideas, candidates, {
         guildId,
         channelId,
         worker,
       });
+    }
+
+    if (messages.length > 0) {
       writeIdeaCheckCheckpoint(
         settings,
         checkpoint,
