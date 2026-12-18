@@ -31,6 +31,10 @@ function harness({
   editSettingsOnThreadCreation = () => {},
   storedIdeaId = "",
   officerButtonError = false,
+  configFailure = false,
+  lockFailure = false,
+  releaseFailure = false,
+  clock = null,
 } = {}) {
   const settings = [
     ["key", "value"], ["guild_id", guildId],
@@ -63,6 +67,8 @@ function harness({
   let madeOfficerThread = false;
   let madeThread = false;
   let lockReleases = 0;
+  let lockAttempts = 0;
+  const logs = [];
   let ideaSheetReads = 0;
   const ids = {
     SPREADSHEET_ID: "sheet",
@@ -117,13 +123,43 @@ function harness({
     };
   }
   const context = vm.createContext({
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (key) => ids[key] }) },
+    ...(clock ? {
+      Date: class extends Date {
+        static now() { return clock(); }
+      },
+    } : {}),
+    PropertiesService: {
+      getScriptProperties() {
+        if (configFailure) {
+          throw new Error("simulated config failure");
+        }
+        return { getProperty: (key) => ids[key] };
+      },
+    },
     SpreadsheetApp: { openById: () => ({ getSheetByName: (name) => {
       if (name === "Ideas") ideaSheetReads++;
       return wrap(name === "Ideas" ? ideas : settings);
     } }), flush() {} },
-    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() { lockReleases++; } }) },
-    console: { log() {} },
+    LockService: {
+      getScriptLock: () => ({
+        waitLock(timeout) {
+          lockAttempts++;
+          assert.equal(timeout, 10000);
+          if (lockFailure) {
+            throw new Error("simulated lock timeout");
+          }
+        },
+        releaseLock() {
+          lockReleases++;
+          if (releaseFailure) {
+            throw new Error("simulated release failure");
+          }
+        },
+      }),
+    },
+    console: {
+      log(...args) { logs.push(args); },
+    },
     UrlFetchApp: { fetch(url, options) {
       assert.equal(options.followRedirects, false);
       assert.deepEqual({ ...options.headers }, { Authorization: "Bearer test-shared-secret" });
@@ -306,6 +342,19 @@ function harness({
     postCounts,
     officerCounts,
     lockReleases: () => lockReleases,
+    lockAttempts: () => lockAttempts,
+    logs,
+    performanceLogs: () => logs.flatMap(([value]) => {
+      if (typeof value !== "string") return [];
+      try {
+        const parsed = JSON.parse(value);
+        return parsed?.event === "idea_poll_performance"
+          ? [parsed]
+          : [];
+      } catch {
+        return [];
+      }
+    }),
     ideaSheetReads: () => ideaSheetReads,
   };
 }
@@ -616,4 +665,159 @@ test("rejects missing officer role configuration", () => {
   });
 
   assert.equal(h.ideas.length, 1);
+});
+
+
+// INF-4: Performance instrumentation
+
+function performanceClock() {
+  let now = 0;
+  return () => {
+    now += 10;
+    return now;
+  };
+}
+
+function singlePerformanceLog(h) {
+  const logs = h.performanceLogs();
+  assert.equal(logs.length, 1);
+  return logs[0];
+}
+
+test("logs performance when no new messages exist", () => {
+  const h = harness({ clock: performanceClock() });
+  h.entries.set(ideaChannel, []);
+
+  assert.equal(h.run().length, 0);
+
+  const log = singlePerformanceLog(h);
+  assert.equal(log.outcome, "success");
+  assert.equal(log.fetched_count, 0);
+  assert.equal(log.candidate_count, 0);
+  assert.equal(log.saved_count, 0);
+  assert.equal(h.ideaSheetReads(), 0);
+  assert.equal(h.lockReleases(), 1);
+});
+
+test("logs performance when a new idea is processed", () => {
+  const h = harness({ clock: performanceClock() });
+
+  assert.equal(h.run().length, 1);
+
+  const log = singlePerformanceLog(h);
+  assert.equal(log.outcome, "success");
+  assert.equal(log.fetched_count, 3);
+  assert.equal(log.candidate_count, 1);
+  assert.equal(log.saved_count, 1);
+  assert.equal(h.lockReleases(), 1);
+});
+
+test("logs configuration failure without acquiring a lock", () => {
+  const h = harness({
+    configFailure: true,
+    clock: performanceClock(),
+  });
+
+  assert.throws(() => h.run(), /simulated config failure/);
+
+  const log = singlePerformanceLog(h);
+  assert.equal(log.outcome, "failed");
+  assert.equal(h.lockAttempts(), 0);
+  assert.equal(h.lockReleases(), 0);
+  assert.equal("lock_release_ms" in log, false);
+});
+
+test("logs lock acquisition failure without releasing a lock", () => {
+  const h = harness({
+    lockFailure: true,
+    clock: performanceClock(),
+  });
+
+  assert.throws(() => h.run(), /simulated lock timeout/);
+
+  const log = singlePerformanceLog(h);
+  assert.equal(log.outcome, "failed");
+  assert.equal(h.lockAttempts(), 1);
+  assert.equal(h.lockReleases(), 0);
+  assert.equal("lock_release_ms" in log, false);
+});
+
+test("logs Discord failure and measures lock release separately", () => {
+  const h = harness({
+    block: true,
+    clock: performanceClock(),
+  });
+
+  assert.throws(() => h.run(), /HTTP 403/);
+
+  const log = singlePerformanceLog(h);
+  assert.equal(log.outcome, "failed");
+  assert.equal(h.lockReleases(), 1);
+  assert.equal(log.lock_release_ms, 10);
+  assert.equal("fetch_messages_ms" in log, false);
+  assert.equal(h.checkpoint(), "");
+});
+
+test("logs lock release failure and propagates the error", () => {
+  const h = harness({
+    releaseFailure: true,
+    clock: performanceClock(),
+  });
+  h.entries.set(ideaChannel, []);
+
+  assert.throws(() => h.run(), /simulated release failure/);
+
+  const log = singlePerformanceLog(h);
+  assert.equal(log.outcome, "failed");
+  assert.equal(h.lockReleases(), 1);
+  assert.equal(log.lock_release_ms, 10);
+});
+
+test("measures performance intervals using a controlled clock", () => {
+  const h = harness({ clock: performanceClock() });
+  h.entries.set(ideaChannel, []);
+
+  h.run();
+
+  const log = singlePerformanceLog(h);
+  const phases = [
+    "config_ms",
+    "lock_wait_ms",
+    "spreadsheet_open_ms",
+    "settings_read_ms",
+    "fetch_messages_ms",
+    "process_ideas_ms",
+    "checkpoint_ms",
+    "lock_release_ms",
+  ];
+
+  for (const phase of phases) {
+    assert.equal(log[phase], 10, phase);
+  }
+
+  assert.equal(log.total_ms, 100);
+});
+
+test("excludes sensitive information from performance logs", () => {
+  const content = "PRIVATE_TEST_IDEA_CONTENT";
+  const h = harness({
+    ideaContent: content,
+    clock: performanceClock(),
+  });
+
+  h.run();
+
+  const log = singlePerformanceLog(h);
+  const serialized = JSON.stringify(log);
+
+  for (const sensitive of [
+    "test-shared-secret",
+    content,
+    userId,
+    ideaId,
+    guildId,
+    "https://worker.example",
+  ]) {
+    assert.equal(serialized.includes(sensitive), false);
+  }
 });
