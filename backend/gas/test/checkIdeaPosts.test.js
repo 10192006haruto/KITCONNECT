@@ -21,6 +21,7 @@ const sources = fs.readdirSync(sourceDirectory)
 
 function harness({
   failColumn = "",
+  failCheckpoint = false,
   block = false,
   workerStatus = 200,
   threadError = null,
@@ -84,6 +85,10 @@ function harness({
           return this;
         },
         setValue(value) {
+          if (failCheckpoint && rows === settings && rows[start - 1]?.[0] === "last_idea_message_id") {
+            failCheckpoint = false;
+            throw new Error("simulated checkpoint write failure");
+          }
           if (rows === ideas && ideas[0][col - 1] === failColumn) {
             failColumn = "";
             throw new Error("simulated sheet write failure");
@@ -525,9 +530,10 @@ test("preserves checkpoint when Worker is unavailable", () => {
 });
 
 test("creates exactly one officer message, thread and button post", () => {
-  const h = harness();
+  const h = harness({ failCheckpoint: true });
 
-  assert.equal(h.run().length, 1);
+  assert.throws(h.run, /simulated checkpoint write failure/);
+  assert.equal(h.checkpoint(), "");
 
   assert.deepEqual(
     h.ideas[1].slice(7, 9),
@@ -543,6 +549,7 @@ test("creates exactly one officer message, thread and button post", () => {
   assert.equal(h.entries.get(officerMessageId)[0].components.length, 1);
 
   assert.equal(h.run().length, 0);
+  assert.equal(h.checkpoint(), announcementId);
 
   assert.deepEqual(h.officerCounts, {
     message: 1,
