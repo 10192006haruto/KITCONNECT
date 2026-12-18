@@ -1,7 +1,7 @@
 # KITCONNECT データベース仕様書（MVP）
 
-- バージョン：v0.2（ドラフト）
-- 更新日：2026-12-17
+- バージョン：v0.3（ドラフト）
+- 更新日：2026-12-18
 - 対応Issue：#22（INF-2）
 - 関連Issue：#17、#18、#19、#20
 - 使用技術：Googleスプレッドシート
@@ -50,7 +50,7 @@
 | status | string | Yes | アイデアの処理状態 |
 | created_at | string | Yes | アイデアの投稿日時 |
 | initial_notice_id | string | No | 議論開始案内ID |
-| announcement_message_id | string | No | 既存環境の互換用。MVPでは使用しない |
+| announcement_message_id | string | No | 元投稿への返信として作成する「気になる」ボタン付き投稿ID |
 | officer_message_id | string | No | 役員向け確認投稿ID |
 | officer_thread_id | string | No | 役員用確認スレッドID |
 | venue_required | string | No | 会場の要否 |
@@ -66,6 +66,20 @@
 - 未作成・未確定のIDや日時は空欄とする。
 - 各処理の成功後に対応するIDを保存する。
 - アイデアや議論の本文は保存しない。
+
+### 気になるボタン付き投稿の管理
+
+BE-2（PR #43）の実装に合わせ、以下の方式を採用する。
+
+- ボタン付き投稿は元のアイデア投稿への返信として作成する。
+- 投稿先はアイデア投稿チャンネルとする。
+- 別の告知チャンネルは使用しない。
+- 作成された投稿IDをannouncement_message_idに保存する。
+- custom_idにはinterest:idea_idを使用する。
+- 保存済みIDがある場合は重複生成しない。
+- 既存データのIDを一律に削除・上書きしない。
+
+既存アイデアへのボタン追加は自動移行の対象外とする。
 
 ## 4. ステータス管理
 
@@ -83,7 +97,7 @@ OPEN → VENUE_DECIDED → PROJECT_CREATED
 
 アイデアを登録した時点で設定する。
 
-議論用スレッド、初回案内、役員用確認スレッドの
+議論用スレッド、初回案内、気になるボタン付き投稿、役員用確認スレッドの
 作成状況は各IDの保存状態から判定する。
 
 ### VENUE_DECIDED
@@ -136,7 +150,7 @@ Discordの環境設定および新着取得位置を管理する。
 | キー | 用途 |
 | --- | --- |
 | guild_id | 対象DiscordサーバーID |
-| idea_channel_id | アイデア投稿チャンネルID |
+| idea_channel_id | アイデア投稿チャンネルID。GASのDISCORD_IDEA_CHANNEL_IDと一致させる |
 | announcement_channel_id | 既存環境の互換用。MVPでは使用しない |
 | officer_channel_id | 役員専用チャンネルID |
 | project_channel_id | 企画投稿チャンネルID |
@@ -149,7 +163,7 @@ Discordの環境設定および新着取得位置を管理する。
 - keyを論理的な主キーとする。
 - 同じkeyを重複登録しない。
 - 開発環境と本番環境で設定値を分離する。
-- 初回起動時の取得位置はバックエンド担当者と確定する。
+- last_idea_message_idが空欄の場合、guide_message_idを初回取得位置として使用する。
 - 新着取得位置は対象投稿の処理状態を記録してから更新する。
 
 ## 7. 参加者管理・権限管理
@@ -214,6 +228,11 @@ GASのスクリプトプロパティで
 | プロパティ名 | 用途 |
 | --- | --- |
 | SPREADSHEET_ID | 接続対象のスプレッドシートID |
+| DISCORD_IDEA_CHANNEL_ID | GASが新着取得に使用するアイデア投稿チャンネルID |
+
+現在のアイデア受付処理はDISCORD_IDEA_CHANNEL_IDを参照する。
+Settingsのidea_channel_idには同じチャンネルIDを設定する。
+両者の自動照合は今後の改善事項とする。
 
 実際の接続先IDは本ドキュメントに記載しない。
 
@@ -312,3 +331,11 @@ v0.2の構成および業務処理の動作を保証するものではない。
 - 回答集計・定期リマインドの管理項目を廃止
 - ステータス管理を新MVPに合わせて変更
 
+### v0.3（ドラフト）
+
+- BE-2の気になるボタン付き投稿IDの用途を反映
+- アイデア投稿チャンネルと別告知チャンネルの扱いを明確化
+- GAS Script PropertiesとSettingsの関係を明記
+- 初回新着取得位置の仕様を実装に合わせて更新
+- Ideasの14カラムとSettingsの8設定キーを維持
+- BE-2のdevelopへのマージおよび残りの結合テスト結果は別途確認する。
