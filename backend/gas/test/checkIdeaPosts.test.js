@@ -368,3 +368,36 @@ test("reads Ideas only when a new idea exists", () => {
   assert.equal(h.ideaSheetReads(), 1);
   assert.deepEqual(h.postCounts, { thread: 1, notice: 1 });
 });
+
+test("recovers from Discord rate limiting without duplication", () => {
+  const h = harness({
+    threadError: { status: 429, code: null }
+  });
+
+  assert.throws(h.run, /HTTP 429/);
+  assert.equal(h.checkpoint(), "");
+  assert.equal(h.ideas.length, 2);
+  assert.equal(h.lockReleases(), 1);
+  assert.deepEqual(h.postCounts, {
+    thread: 0,
+    notice: 0
+  });
+
+  assert.equal(h.run().length, 0);
+  assert.equal(h.ideas.length, 2);
+  assert.equal(h.checkpoint(), replyId);
+  assert.equal(h.lockReleases(), 2);
+  assert.deepEqual(h.postCounts, {
+    thread: 1,
+    notice: 1
+  });
+});
+
+test("preserves checkpoint when Worker is unavailable", () => {
+  const h = harness({ workerStatus: 503 });
+
+  assert.throws(h.run, /HTTP 503/);
+  assert.equal(h.checkpoint(), "");
+  assert.equal(h.ideas.length, 1);
+  assert.equal(h.lockReleases(), 1);
+});
