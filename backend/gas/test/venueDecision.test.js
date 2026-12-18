@@ -241,7 +241,10 @@ function harness(options = {}) {
           } else if (payload.path === `/channels/${projectChannel}/messages`) {
             publishedMessage = { id: projectMessage, author: { id: otherId }, ...payload.payload };
             data = publishedMessage;
+          } else if (payload.path === `/channels/${ideaId}`) {
+            data = { id: ideaId, parent_id: sid(11), name: "体験会を開きたい" };
           } else if (payload.path === `/channels/${projectChannel}/messages/${projectMessage}/threads`) {
+            assert.equal(payload.payload.name, "体験会を開きたい");
             if (threadCreated) { status = 400; code = 160004; }
             else { threadCreated = true; data = { id: projectMessage }; }
           } else if (payload.path === `/channels/${projectMessage}`) {

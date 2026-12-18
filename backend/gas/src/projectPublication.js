@@ -86,7 +86,12 @@ function publishProject_(table, ideaId, settings, channelId, projectChannelId, d
   messageId = readIdeaCheckId(messageId, "Ideas の project_message_id");
   let projectThreadId = row[columns.project_thread_id];
   if (!projectThreadId) {
-    const thread = createIdeaCheckThread(messageId, `企画 ${ideaId}`, { channelId: projectChannelId, worker: discord.worker });
+    const discussion = fetchIdeaCheckData(`/channels/${threadId}`, discord.worker);
+    if (discussion.id !== threadId || discussion.parent_id !== channelId || typeof discussion.name !== "string" || !discussion.name.trim()) {
+      throw new Error("元の議論用スレッド名を取得できませんでした。");
+    }
+    const title = discussion.name.trim().slice(0, 100).replace(/[\uD800-\uDBFF]$/, "");
+    const thread = createIdeaCheckThread(messageId, title, { channelId: projectChannelId, worker: discord.worker });
     if (thread.id !== messageId) throw new Error("企画スレッドIDが一致しません。");
     projectThreadId = thread.id;
     save("project_thread_id", projectThreadId);
