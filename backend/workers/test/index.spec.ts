@@ -1,29 +1,347 @@
 import {
-	env,
-	createExecutionContext,
-	waitOnExecutionContext,
-	SELF,
+  env,
+  SELF,
+  createExecutionContext,
+  waitOnExecutionContext,
 } from "cloudflare:test";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import worker from "../src/index";
 
-// For now, you'll need to do something like this to get a correctly-typed
-// `Request` to pass to `worker.fetch()`.
 const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
 
-describe("Hello World worker", () => {
-	it("responds with Hello World! (unit style)", async () => {
-		const request = new IncomingRequest("http://example.com");
-		// Create an empty context to pass to `worker.fetch()`.
-		const ctx = createExecutionContext();
-		const response = await worker.fetch(request, env, ctx);
-		// Wait for all `Promise`s passed to `ctx.waitUntil()` to settle before running test assertions
-		await waitOnExecutionContext(ctx);
-		expect(await response.text()).toMatchInlineSnapshot(`"Hello World!"`);
-	});
+const endpoint = "https://example.com/interactions";
 
-	it("responds with Hello World! (integration style)", async () => {
-		const response = await SELF.fetch("https://example.com");
-		expect(await response.text()).toMatchInlineSnapshot(`"Hello World!"`);
-	});
+function bytesToHex(buffer: ArrayBuffer): string {
+  return Array.from(new Uint8Array(buffer))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+// テスト専用の鍵ペアと署名を生成する
+async function createSignedRequest(
+  body: string,
+  actualBody = body,
+  timestamp = Math.floor(Date.now() / 1000).toString(),
+) {
+  const keys = await crypto.subtle.generateKey(
+    { name: "Ed25519" },
+    true,
+    ["sign", "verify"],
+  ) as CryptoKeyPair;
+
+  const publicKey = bytesToHex(
+    await crypto.subtle.exportKey("raw", keys.publicKey),
+  );
+
+
+
+  const signature = bytesToHex(
+    await crypto.subtle.sign(
+      { name: "Ed25519" },
+      keys.privateKey,
+      new TextEncoder().encode(timestamp + body),
+    ),
+  );
+
+  const request = new IncomingRequest(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Signature-Ed25519": signature,
+      "X-Signature-Timestamp": timestamp,
+    },
+    body: actualBody,
+  });
+
+  const testEnv = {
+    ...env,
+    DISCORD_PUBLIC_KEY: publicKey,
+  };
+
+  return { request, testEnv };
+}
+
+describe("KITCONNECT Worker", () => {
+  it("既存の接続確認に応答する", async () => {
+    const response = await SELF.fetch("https://example.com/");
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("Hello World!");
+  });
+
+  it("存在しないパスに404を返す", async () => {
+    const response = await SELF.fetch("https://example.com/unknown");
+
+    expect(response.status).toBe(404);
+  });
+
+  it("GET /interactionsを拒否する", async () => {
+    const response = await SELF.fetch(endpoint);
+
+    expect(response.status).toBe(405);
+  });
+
+  it("署名のないリクエストを拒否する", async () => {
+    const { testEnv } = await createSignedRequest('{"type":1}');
+
+    const request = new IncomingRequest(endpoint, {
+      method: "POST",
+      body: '{"type":1}',
+    });
+
+    const response = await worker.fetch(request, testEnv, createExecutionContext());
+
+    expect(response.status).toBe(401);
+  });
+
+  it("不正な署名を拒否する", async () => {
+    const { request, testEnv } =
+      await createSignedRequest('{"type":1}');
+
+    request.headers.set(
+      "X-Signature-Ed25519",
+      "00".repeat(64),
+    );
+
+    const response = await worker.fetch(request, testEnv, createExecutionContext());
+
+    expect(response.status).toBe(401);
+  });
+
+  it("改ざんされた本文を拒否する", async () => {
+    const { request, testEnv } = await createSignedRequest(
+      '{"type":1}',
+      '{"type":3}',
+    );
+
+    const response = await worker.fetch(request, testEnv, createExecutionContext());
+
+    expect(response.status).toBe(401);
+  });
+
+  it("正しい署名のPINGにPONGを返す", async () => {
+    const { request, testEnv } =
+      await createSignedRequest('{"type":1}');
+
+    const response = await worker.fetch(request, testEnv, createExecutionContext());
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ type: 1 });
+  });
+
+  it("未対応のInteractionを拒否する", async () => {
+    const { request, testEnv } =
+      await createSignedRequest('{"type":99}');
+
+    const response = await worker.fetch(request, testEnv, createExecutionContext());
+
+    expect(response.status).toBe(400);
+  });
+});
+
+const ideaId = "1234567890123456789";
+const userId = "2234567890123456789";
+const guildId = "3234567890123456789";
+const interactionId = "4234567890123456789";
+const applicationId = "5234567890123456789";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+async function createButtonRequest(
+  action = "interest",
+  timestamp = Math.floor(Date.now() / 1000).toString(),
+) {
+  const body = JSON.stringify({
+    type: 3,
+    id: interactionId,
+    application_id: applicationId,
+    guild_id: guildId,
+    token: "test-token",
+    member: {
+      user: { id: userId },
+    },
+    data: {
+      component_type: 2,
+      custom_id: `${action}:${ideaId}`,
+    },
+  });
+
+  const { request, testEnv } =
+    await createSignedRequest(body, body, timestamp);
+
+  return {
+    request,
+    testEnv: {
+      ...testEnv,
+      INTERACTIONS_TEST_MODE: "true",
+      DISCORD_GUILD_ID: guildId,
+      DISCORD_APPLICATION_ID: applicationId,
+      GAS_WEB_APP_URL:
+        "https://script.google.com/macros/s/test/exec",
+      INTERNAL_SHARED_SECRET: "test-secret",
+    },
+  };
+}
+
+describe("Button Interactions", () => {
+  it.each([
+    "interest",
+    "venue_required",
+    "venue_not_required",
+  ])("%s を正常に転送する", async (action) => {
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          success: true,
+          code: "OK",
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(null, { status: 204 }),
+      );
+
+    vi.stubGlobal("fetch", mockFetch);
+
+    const { request, testEnv } =
+      await createButtonRequest(action);
+
+    const ctx = createExecutionContext();
+
+    const response = await worker.fetch(request, testEnv, ctx);
+
+    expect(await response.json()).toEqual({
+      type: 5,
+      data: { flags: 64 },
+    });
+
+    await waitOnExecutionContext(ctx);
+
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+
+    const sentBody = JSON.parse(
+      mockFetch.mock.calls[0][1].body,
+    );
+
+    expect(JSON.parse(sentBody.payload)).toEqual({
+      action,
+      idea_id: ideaId,
+      user_id: userId,
+      guild_id: guildId,
+      interaction_id: interactionId,
+    });
+
+    expect(sentBody.signature).toMatch(/^[0-9a-f]{64}$/);
+
+    const notification = JSON.parse(
+      mockFetch.mock.calls[1][1].body,
+    );
+
+    expect(notification.content).toContain("接続テスト成功");
+  });
+
+  it("テストモード無効時は転送しない", async () => {
+    const mockFetch = vi.fn();
+    vi.stubGlobal("fetch", mockFetch);
+
+    const { request, testEnv } = await createButtonRequest();
+    testEnv.INTERACTIONS_TEST_MODE = "false";
+
+    const response = await worker.fetch(
+      request,
+      testEnv,
+      createExecutionContext(),
+    );
+
+    expect(await response.json()).toMatchObject({
+      type: 4,
+      data: { flags: 64 },
+    });
+
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("対象外のサーバーを拒否する", async () => {
+    const mockFetch = vi.fn();
+    vi.stubGlobal("fetch", mockFetch);
+
+    const { request, testEnv } = await createButtonRequest();
+    testEnv.DISCORD_GUILD_ID = "9999999999999999999";
+
+    const response = await worker.fetch(
+      request,
+      testEnv,
+      createExecutionContext(),
+    );
+
+    expect(response.status).toBe(403);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("対象外のアプリケーションを拒否する", async () => {
+    const mockFetch = vi.fn();
+    vi.stubGlobal("fetch", mockFetch);
+
+    const { request, testEnv } = await createButtonRequest();
+    testEnv.DISCORD_APPLICATION_ID = "9999999999999999999";
+
+    const response = await worker.fetch(
+      request,
+      testEnv,
+      createExecutionContext(),
+    );
+
+    expect(response.status).toBe(400);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("期限切れのリクエストを拒否する", async () => {
+    const mockFetch = vi.fn();
+    vi.stubGlobal("fetch", mockFetch);
+
+    const { request, testEnv } = await createButtonRequest(
+      "interest",
+      "1000000000",
+    );
+
+    const response = await worker.fetch(
+      request,
+      testEnv,
+      createExecutionContext(),
+    );
+
+    expect(response.status).toBe(401);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("GASとの通信失敗を通知する", async () => {
+    const mockFetch = vi.fn()
+      .mockRejectedValueOnce(new Error("Network error"))
+      .mockResolvedValueOnce(
+        new Response(null, { status: 204 }),
+      );
+
+    vi.stubGlobal("fetch", mockFetch);
+
+    const { request, testEnv } = await createButtonRequest();
+    const ctx = createExecutionContext();
+
+    const response = await worker.fetch(request, testEnv, ctx);
+
+    expect(await response.json()).toMatchObject({
+      type: 5,
+      data: { flags: 64 },
+    });
+
+    await waitOnExecutionContext(ctx);
+
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+
+    const notification = JSON.parse(
+      mockFetch.mock.calls[1][1].body,
+    );
+
+    expect(notification.content).toContain("失敗");
+  });
 });
