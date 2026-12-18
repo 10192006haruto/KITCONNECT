@@ -1,8 +1,8 @@
 # KITCONNECT 本番環境移行・デプロイ手順書（MVP）
 
-- バージョン：v0.1（ドラフト）
+- バージョン：v0.2（ドラフト）
 - 作成日：2026-12-18
-- 対応Issue：#23（INF-3）関連
+- 対応Issue：#23（INF-3）、#51（INF-5）関連
 
 ## 1. 目的
 
@@ -134,12 +134,13 @@ KITCONNECTを開発環境からKITHUBの本番環境へ安全に移行するた�
 | プロパティ名 | 用途 |
 | --- | --- |
 | SPREADSHEET_ID | 本番DBへの接続先 |
-| DISCORD_BOT_TOKEN | Discord API認証 |
 | DISCORD_IDEA_CHANNEL_ID | アイデア投稿チャンネルID |
 | DISCORD_WORKER_BASE_URL | 本番Workers接続先 |
 | GAS_TO_WORKER_SECRET | Workersへの認証 |
 | INTERNAL_SHARED_SECRET | Workersからの署名検証 |
 
+Discord BotトークンはWorkersで管理する。
+GASからDiscord REST APIへ直接接続しない。
 最終的な必須項目はバックエンド実装と照合する。
 
 ### デプロイ手順
@@ -173,6 +174,8 @@ KITCONNECTを開発環境からKITHUBの本番環境へ安全に移行するた�
 | DISCORD_APPLICATION_ID | 本番Application ID |
 | DISCORD_GUILD_ID | 本番サーバーID |
 | DISCORD_IDEA_CHANNEL_ID | アイデア投稿チャンネルID |
+| DISCORD_OFFICER_CHANNEL_ID | 役員確認チャンネルID |
+| DISCORD_PROJECT_CHANNEL_ID | 企画公開チャンネルID |
 | GAS_WEB_APP_URL | 本番GASへの接続先 |
 | GAS_TO_WORKER_SECRET | GASからのリクエスト認証 |
 | INTERNAL_SHARED_SECRET | GASへの署名生成 |
@@ -183,19 +186,67 @@ KITCONNECTを開発環境からKITHUBの本番環境へ安全に移行するた�
 GAS_TO_WORKER_SECRETとINTERNAL_SHARED_SECRETには
 異なる秘密鍵を使用する。
 
+### Discord API認可設定（INF-5）
+
+Workersの設定値とSettingsシートの対応を確認する。
+
+| Workers | Settings |
+| --- | --- |
+| DISCORD_GUILD_ID | guild_id |
+| DISCORD_IDEA_CHANNEL_ID | idea_channel_id |
+| DISCORD_OFFICER_CHANNEL_ID | officer_channel_id |
+| DISCORD_PROJECT_CHANNEL_ID | project_channel_id |
+
+IDは17〜20桁の数字文字列とし、
+3つのチャンネルIDは互いに異なる必要がある。
+
+GASのDISCORD_IDEA_CHANNEL_IDも同じ値に揃える。
+
+必須設定が不足または不正な場合、
+WorkerはDiscord API操作を拒否する。
+
+設定不足のまま新しいWorkerを有効化すると、
+既存のDiscord連携も停止する可能性がある。
+
+認可仕様の詳細は
+[Discord権限仕様書](discord-permissions.md)を参照する。
+
+### INF-5導入前の確認
+
+- [ ] 対象WorkerとDiscordサーバーが同一環境である。
+- [ ] 認可用IDがSettingsと一致する。
+- [ ] 追加した2つの必須設定が登録されている。
+- [ ] 既存のSecretsと環境設定が維持される。
+- [ ] BotにAdministrator権限が付与されていない。
+- [ ] 切り戻し先のWorkerバージョンを記録した。
+- [ ] 定期実行とボタン操作の停止方法を確認した。
+- [ ] GAS・Workersの回帰テストが成功している。
+
 ### 検証モード
 
 本番環境ではINTERACTIONS_TEST_MODEを有効化しない。
 
-現行実装では検証モードが無効の場合、
-ボタン操作の業務処理は実行されない。
+INTERACTIONS_TEST_MODE=falseでは、
+認証・認可されたボタン操作の業務処理を実行する。
 
-本番用の処理経路の実装完了後に公開すること。
+本番公開前にinterest、venue_required、
+venue_not_requiredの各処理を検証する。
 
 ### デプロイ
 
 対象アカウント、Workerおよび設定を確認し、
 承認後にデプロイする。
+
+本番環境専用のWrangler設定とデプロイ先を確認する。
+開発用Workerの設定をそのまま使用しない。
+
+ダッシュボードで管理する既存の環境変数を
+維持するため、デプロイ時は--keep-varsを指定する。
+
+このオプションはすべての設定やSecretsの維持を
+保証するものではない。
+
+デプロイ前後で必須設定と対象環境の整合性を確認する。
 
 以下の情報を記録する。
 
@@ -219,9 +270,16 @@ GAS_TO_WORKER_SECRETとINTERNAL_SHARED_SECRETには
 
 ## 12. 定期実行の設定
 
-GASの定期実行トリガーを設定する。
+アイデアの自動検知に必要な
+checkIdeaPostsの定期実行トリガーを設定する。
 
 実行間隔はバックエンド担当者との合意後に確定する。
+
+publishPendingProjectsは手動復旧に利用できる。
+この関数の定期実行トリガーは任意とする。
+
+追加する場合は管理担当者と合意し、
+処理時間と無料枠への影響を確認する。
 
 - 結合テスト完了前に本番トリガーを有効化しない
 - 同一処理のトリガーを重複登録しない
@@ -236,6 +294,19 @@ GASの定期実行トリガーを設定する。
 - [ ] GASからWorkersへ接続できる
 - [ ] WorkersからDiscord APIへ接続できる
 - [ ] WorkersからGASへ認証付き通信ができる
+
+### Discord API認可
+
+- [ ] 許可されたチャンネルへの操作が成功する。
+- [ ] 許可範囲外のチャンネルへの操作を拒否する。
+- [ ] 別サーバーへの操作を拒否する。
+- [ ] 親チャンネルやBot所有者が異なるスレッドへの操作を拒否する。
+- [ ] 役員・企画スレッドへのメンバー追加を拒否する。
+- [ ] 不正なペイロードを拒否する。
+- [ ] 拒否ログに認証情報や投稿本文が含まれない。
+
+異常系は管理された開発環境で検証する。
+本番設定を意図的に破壊するテストは実施しない。
 
 ### 業務処理
 
@@ -262,10 +333,33 @@ GASの定期実行トリガーを設定する。
 
 認証情報をログやDiscordに出力しない。
 
+### INF-5の導入順序
+
+1. 管理担当者の承認を得る。
+2. 定期実行とボタン操作による副作用を停止する。
+3. 既存の設定と正常なバージョンを記録する。
+4. 必須設定を準備し、対象環境との一致を確認する。
+5. 承認済みのWorkerバージョンをデプロイする。
+6. 認証・認可およびBE1〜BE4の結合テストを行う。
+7. 問題がないことを確認して運用を再開する。
+8. ログ、実行時間、API呼び出し数を確認する。
+
+設定変更操作自体がデプロイを伴う場合があるため、
+変更前に対象環境と適用タイミングを確認する。
+
 ### 切り戻し
 
 Workersはバージョン管理機能を利用し、
 互換性のある直前の正常なバージョンへ切り戻す。
+
+INF-5以前のバージョンへ戻す場合、
+Discord APIの操作範囲制限が失われる可能性がある。
+
+コードの切り戻しと認証情報の復旧は別に判断する。
+漏洩した認証情報を再利用してはならない。
+
+切り戻し後は設定・認証・業務処理を再確認し、
+安全性を確認するまで通常運用を再開しない。
 
 GASは既存のWebアプリデプロイを
 直前の正常なバージョンへ変更する。
@@ -323,6 +417,14 @@ GASプロジェクトの所有権移転だけでは、
 - https://developers.google.com/apps-script/guides/versions
 
 ## 17. 変更履歴
+
+### v0.2
+
+- INF-5の認可用必須設定を追加した。
+- Botトークンの管理先をWorkersに統一した。
+- 検証モードの説明を現行実装に合わせた。
+- 認可設定の導入前確認と動作確認項目を追加した。
+- INF-5の導入順序と切り戻し時の注意事項を追加した。
 
 ### v0.1
 

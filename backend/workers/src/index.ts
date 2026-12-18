@@ -8,6 +8,8 @@ interface WorkerEnv {
   DISCORD_PUBLIC_KEY: string;
   DISCORD_BOT_TOKEN?: string;
   DISCORD_IDEA_CHANNEL_ID?: string;
+  DISCORD_OFFICER_CHANNEL_ID?: string;
+  DISCORD_PROJECT_CHANNEL_ID?: string;
   GAS_TO_WORKER_SECRET?: string;
   WORKER_GAS_SHARED_SECRET?: string;
   GAS_WEB_APP_URL?: string;

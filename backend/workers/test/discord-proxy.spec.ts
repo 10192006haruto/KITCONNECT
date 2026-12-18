@@ -3,102 +3,770 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 
 const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
-const env = {
-	DISCORD_PUBLIC_KEY: "",
-	DISCORD_BOT_TOKEN: "test-bot-token",
-	WORKER_GAS_SHARED_SECRET: "test-shared-secret",
-};
+
+const guildId = "1582692748551651350";
 const channelId = "1582692748551651358";
 const messageId = "1582692748551651359";
+const officerId = "1582692748551651360";
+const projectId = "1582692748551651361";
+const botId = "1582692748551651362";
+const userId = "1582692748551651363";
+const threadId = messageId;
+
+const env = {
+  DISCORD_PUBLIC_KEY: "",
+  DISCORD_BOT_TOKEN: "test-bot-token",
+  WORKER_GAS_SHARED_SECRET: "test-shared-secret",
+  DISCORD_GUILD_ID: guildId,
+  DISCORD_IDEA_CHANNEL_ID: channelId,
+  DISCORD_OFFICER_CHANNEL_ID: officerId,
+  DISCORD_PROJECT_CHANNEL_ID: projectId,
+};
+
+const api = "https://discord.com/api/v10";
 const channel = `/channels/${channelId}`;
 const messages = `${channel}/messages`;
 const listMessages = `${messages}?limit=100&before=${messageId}`;
+const thread = `/channels/${threadId}`;
 
-function send(operation: object, authorization = `Bearer ${env.WORKER_GAS_SHARED_SECRET}`) {
-	return worker.fetch(
-		new IncomingRequest("https://worker.example/internal/discord", {
-			method: "POST",
-			headers: { Authorization: authorization, "Content-Type": "application/json" },
-			body: JSON.stringify(operation),
-		}),
-		env,
-		createExecutionContext(),
-	);
+const ideaChannel = {
+  id: channelId,
+  guild_id: guildId,
+  type: 0,
+};
+
+const officerChannel = {
+  id: officerId,
+  guild_id: guildId,
+  type: 0,
+};
+
+const discussionThread = {
+  id: threadId,
+  guild_id: guildId,
+  parent_id: channelId,
+  owner_id: botId,
+  type: 11,
+};
+
+const bot = {
+  id: botId,
+  bot: true,
+};
+
+const announcementPayload = {
+  content: "興味がある人は、ぜひ一緒に話しましょう！",
+  nonce: `a${messageId}`,
+  enforce_nonce: true,
+  allowed_mentions: {
+    parse: [],
+    replied_user: false,
+  },
+  message_reference: {
+    message_id: messageId,
+    fail_if_not_exists: true,
+  },
+  components: [{
+    type: 1,
+    components: [{
+      type: 2,
+      style: 1,
+      label: "気になる",
+      custom_id: `interest:${messageId}`,
+    }],
+  }],
+};
+
+function send(
+  operation: object,
+  authorization = `Bearer ${env.WORKER_GAS_SHARED_SECRET}`,
+  bindings: typeof env = env,
+) {
+  return worker.fetch(
+    new IncomingRequest(
+      "https://worker.example/internal/discord",
+      {
+        method: "POST",
+        headers: {
+          Authorization: authorization,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(operation),
+      },
+    ),
+    bindings,
+    createExecutionContext(),
+  );
 }
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("internal Discord requests", () => {
-	it("requires service authentication before contacting Discord", async () => {
-		const upstream = vi.fn();
-		vi.stubGlobal("fetch", upstream);
-		const result = await send({ method: "GET", path: listMessages }, "Bearer invalid-shared-key");
-		expect(result.status).toBe(401);
-		expect(upstream).not.toHaveBeenCalled();
-	});
+  it("requires service authentication before contacting Discord", async () => {
+    const upstream = vi.fn();
+    vi.stubGlobal("fetch", upstream);
 
-	it.each([
-		{ method: "GET", path: "https://example.com" },
-		{ method: "GET", path: `${channel}/messages?limit=101` },
-		{ method: "DELETE", path: `${messages}/${messageId}` },
-		{ method: "POST", path: messages, payload: [] },
-	])("rejects operations outside the integration contract: $method $path", async (operation) => {
-		const upstream = vi.fn();
-		vi.stubGlobal("fetch", upstream);
-		const result = await send(operation);
-		expect(result.status).toBe(400);
-		expect(upstream).not.toHaveBeenCalled();
-	});
+    const result = await send(
+      { method: "GET", path: listMessages },
+      "Bearer invalid-shared-key",
+    );
 
-	it("fetches a page with the Worker's bot credential and returns the message JSON", async () => {
-		const data = [{ id: messageId }];
-		const upstream = vi.fn<typeof fetch>().mockResolvedValue(Response.json(data));
-		vi.stubGlobal("fetch", upstream);
-		const result = await send({ method: "GET", path: listMessages });
-		expect(result.status).toBe(200);
-		expect(await result.json()).toEqual({ status: 200, data, code: null, ray: null });
-		expect(upstream).toHaveBeenCalledTimes(1);
-		const [url, options] = upstream.mock.calls[0];
-		const headers = new Headers(options?.headers);
-		expect(url).toBe(`https://discord.com/api/v10${listMessages}`);
-		expect(options).toMatchObject({ method: "GET", redirect: "manual", cache: "no-store" });
-		expect(headers.get("Authorization")).toBe("Bot test-bot-token");
-		expect(headers.get("User-Agent")).toMatch(/^DiscordBot \(/);
-	});
+    expect(result.status).toBe(401);
+    expect(upstream).not.toHaveBeenCalled();
+  });
 
-	it.each([
-		{ method: "POST", path: `${messages}/${messageId}/threads`, payload: { name: "Test idea" } },
-		{ method: "POST", path: messages, payload: { content: "Test notice", nonce: "test", enforce_nonce: true } },
-		{ method: "GET", path: channel },
-		{ method: "GET", path: "/users/@me" },
-		{ method: "GET", path: `/guilds/${channelId}/members/${messageId}` },
-		{ method: "PUT", path: `${channel}/thread-members/${messageId}` },
-	])("forwards the supported operation $method $path", async (operation) => {
-		const status = operation.method === "PUT" ? 204 : 200;
-		const body = status === 204 ? null : JSON.stringify({ id: messageId });
-		const upstream = vi.fn<typeof fetch>().mockResolvedValue(new Response(body, { status }));
-		vi.stubGlobal("fetch", upstream);
-		const result = await send(operation);
-		expect(result.status).toBe(200);
-		expect(await result.json()).toMatchObject({ status, data: body ? { id: messageId } : null });
-		const [url, options] = upstream.mock.calls[0];
-		expect(url).toBe(`https://discord.com/api/v10${operation.path}`);
-		expect(options?.method).toBe(operation.method);
-		expect(options?.body).toBe(operation.payload ? JSON.stringify(operation.payload) : undefined);
-	});
+  it.each([
+    { method: "GET", path: "https://example.com" },
+    { method: "GET", path: `${channel}/messages?limit=101` },
+    { method: "DELETE", path: `${messages}/${messageId}` },
+    { method: "POST", path: messages, payload: [] },
+  ])("rejects operations outside the integration contract: $method $path", async (operation) => {
+    const upstream = vi.fn();
+    vi.stubGlobal("fetch", upstream);
 
-	it("preserves Discord's error code and ray ID for GAS retry and diagnostics", async () => {
-		vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(Response.json(
-			{ code: 160004, message: "A thread already exists" },
-			{ status: 400, headers: { "cf-ray": "discord-ray" } },
-		)));
-		const result = await send({ method: "POST", path: `${messages}/${messageId}/threads`, payload: { name: "Test idea" } });
-		expect(await result.json()).toEqual({ status: 400, data: null, code: 160004, ray: "discord-ray" });
-	});
+    const result = await send(operation);
 
-	it("returns a gateway failure when Discord cannot be reached", async () => {
-		vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockRejectedValue(new Error("Network unavailable")));
-		const result = await send({ method: "GET", path: listMessages });
-		expect(result.status).toBe(502);
-	});
+    expect(result.status).toBe(400);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("fetches a page with the Worker's bot credential and returns the message JSON", async () => {
+    const data = [{ id: messageId }];
+
+    const upstream = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(ideaChannel))
+      .mockResolvedValueOnce(Response.json(data));
+
+    vi.stubGlobal("fetch", upstream);
+
+    const result = await send({
+      method: "GET",
+      path: listMessages,
+    });
+
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({
+      status: 200,
+      data,
+      code: null,
+      ray: null,
+    });
+
+    expect(upstream).toHaveBeenCalledTimes(2);
+    expect(upstream.mock.calls[0][0]).toBe(`${api}${channel}`);
+
+    const [url, options] = upstream.mock.calls[1];
+    const headers = new Headers(options?.headers);
+
+    expect(url).toBe(`${api}${listMessages}`);
+    expect(options).toMatchObject({
+      method: "GET",
+      redirect: "manual",
+      cache: "no-store",
+    });
+
+    expect(headers.get("Authorization")).toBe("Bot test-bot-token");
+    expect(headers.get("User-Agent")).toMatch(/^DiscordBot \(/);
+  });
+
+  it.each([
+    {
+      operation: {
+        method: "POST",
+        path: `${messages}/${messageId}/threads`,
+        payload: { name: "Test idea" },
+      },
+      lookups: [{ path: channel, data: ideaChannel }],
+      data: { id: threadId },
+      status: 200,
+      reuseLookup: false,
+    },
+    {
+      operation: {
+        method: "POST",
+        path: messages,
+        payload: announcementPayload,
+      },
+      lookups: [{ path: channel, data: ideaChannel }],
+      data: { id: messageId },
+      status: 200,
+      reuseLookup: false,
+    },
+    {
+      operation: {
+        method: "GET",
+        path: `/channels/${officerId}`,
+      },
+      lookups: [{
+        path: `/channels/${officerId}`,
+        data: officerChannel,
+      }],
+      data: officerChannel,
+      status: 200,
+      reuseLookup: true,
+    },
+    {
+      operation: {
+        method: "GET",
+        path: "/users/@me",
+      },
+      lookups: [],
+      data: bot,
+      status: 200,
+      reuseLookup: false,
+    },
+    {
+      operation: {
+        method: "GET",
+        path: `/guilds/${guildId}/members/${userId}`,
+      },
+      lookups: [],
+      data: { user: { id: userId } },
+      status: 200,
+      reuseLookup: false,
+    },
+    {
+      operation: {
+        method: "PUT",
+        path: `${thread}/thread-members/${userId}`,
+      },
+      lookups: [
+        { path: thread, data: discussionThread },
+        { path: "/users/@me", data: bot },
+      ],
+      data: null,
+      status: 204,
+      reuseLookup: false,
+    },
+  ])("forwards the supported operation $operation.method $operation.path", async ({
+    operation,
+    lookups,
+    data,
+    status,
+    reuseLookup,
+  }) => {
+    const upstream = vi.fn<typeof fetch>();
+
+    for (const lookup of lookups) {
+      upstream.mockResolvedValueOnce(Response.json(lookup.data));
+    }
+
+    if (!reuseLookup) {
+      upstream.mockResolvedValueOnce(
+        status === 204
+          ? new Response(null, { status })
+          : Response.json(data, { status }),
+      );
+    }
+
+    vi.stubGlobal("fetch", upstream);
+
+    const result = await send(operation);
+
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({
+      status,
+      data,
+      code: null,
+      ray: null,
+    });
+
+    expect(upstream).toHaveBeenCalledTimes(
+      lookups.length + (reuseLookup ? 0 : 1),
+    );
+
+    lookups.forEach((lookup, index) => {
+      const [url, options] = upstream.mock.calls[index];
+      expect(url).toBe(`${api}${lookup.path}`);
+      expect(options?.method).toBe("GET");
+      expect(options?.body).toBeUndefined();
+    });
+
+    const [url, options] =
+      upstream.mock.calls[upstream.mock.calls.length - 1];
+
+    expect(url).toBe(`${api}${operation.path}`);
+    expect(options?.method).toBe(operation.method);
+    expect(options?.body).toBe(
+      "payload" in operation
+        ? JSON.stringify(operation.payload)
+        : undefined,
+    );
+  });
+
+  it("preserves Discord's error code and ray ID for GAS retry and diagnostics", async () => {
+    const upstream = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(ideaChannel))
+      .mockResolvedValueOnce(Response.json(
+        { code: 160004, message: "A thread already exists" },
+        {
+          status: 400,
+          headers: { "cf-ray": "discord-ray" },
+        },
+      ));
+
+    vi.stubGlobal("fetch", upstream);
+
+    const result = await send({
+      method: "POST",
+      path: `${messages}/${messageId}/threads`,
+      payload: { name: "Test idea" },
+    });
+
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({
+      status: 400,
+      data: null,
+      code: 160004,
+      ray: "discord-ray",
+    });
+
+    expect(upstream).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns a gateway failure when Discord cannot be reached", async () => {
+    const upstream = vi.fn<typeof fetch>()
+      .mockRejectedValue(new Error("Network unavailable"));
+
+    vi.stubGlobal("fetch", upstream);
+
+    const result = await send({
+      method: "GET",
+      path: listMessages,
+    });
+
+    expect(result.status).toBe(502);
+    expect(upstream).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+describe("Discord proxy authorization", () => {
+  const otherId = "1582692748551651364";
+
+  const officerThread = {
+    ...discussionThread,
+    parent_id: officerId,
+  };
+
+  const projectThread = {
+    ...discussionThread,
+    parent_id: projectId,
+  };
+
+  const projectChannel = {
+    id: projectId,
+    guild_id: guildId,
+    type: 0,
+  };
+
+  const addMember = {
+    method: "PUT",
+    path: `${thread}/thread-members/${userId}`,
+  };
+
+  const discussionPayload = {
+    content: `## 議論をはじめよう\n@here <@${userId}>`,
+    nonce: `i${messageId}`,
+    enforce_nonce: true,
+    allowed_mentions: {
+      parse: ["everyone"],
+      users: [userId],
+    },
+  };
+
+  const officerPayload = {
+    content: "## 開催準備の確認\nTest",
+    nonce: `o${messageId}`,
+    enforce_nonce: true,
+    allowed_mentions: { parse: [] },
+  };
+
+  const projectPayload = {
+    content: "## 企画下書き\nTest",
+    nonce: `p${messageId}`,
+    enforce_nonce: true,
+    allowed_mentions: { parse: [] },
+  };
+
+  const venuePayload = {
+    content: "会場を借りる必要がありますか？",
+    nonce: `v${messageId}`,
+    enforce_nonce: true,
+    allowed_mentions: { parse: [] },
+    components: [{
+      type: 1,
+      components: [
+        {
+          type: 2,
+          style: 3,
+          label: "会場を借りる",
+          custom_id: `venue_required:${messageId}`,
+        },
+        {
+          type: 2,
+          style: 2,
+          label: "会場を借りない",
+          custom_id: `venue_not_required:${messageId}`,
+        },
+      ],
+    }],
+  };
+
+  function mockLookups(data: unknown[]) {
+    const upstream = vi.fn<typeof fetch>();
+
+    for (const value of data) {
+      upstream.mockResolvedValueOnce(Response.json(value));
+    }
+
+    vi.stubGlobal("fetch", upstream);
+    return upstream;
+  }
+
+  function expectOnlyLookups(
+    upstream: ReturnType<typeof mockLookups>,
+    paths: string[],
+  ) {
+    expect(upstream).toHaveBeenCalledTimes(paths.length);
+
+    paths.forEach((path, index) => {
+      const [url, options] = upstream.mock.calls[index];
+
+      expect(url).toBe(`${api}${path}`);
+      expect(options?.method).toBe("GET");
+      expect(options?.body).toBeUndefined();
+    });
+  }
+
+  const requiredKeys = [
+    "DISCORD_GUILD_ID",
+    "DISCORD_IDEA_CHANNEL_ID",
+    "DISCORD_OFFICER_CHANNEL_ID",
+    "DISCORD_PROJECT_CHANNEL_ID",
+  ] as const;
+
+  it.each(requiredKeys)(
+    "fails closed when %s is missing",
+    async (key) => {
+      const upstream = mockLookups([]);
+
+      const result = await send(
+        { method: "GET", path: listMessages },
+        undefined,
+        { ...env, [key]: "" },
+      );
+
+      expect(result.status).toBe(503);
+      expectOnlyLookups(upstream, []);
+    },
+  );
+
+  it("rejects duplicate channel configuration", async () => {
+    const upstream = mockLookups([]);
+
+    const result = await send(
+      { method: "GET", path: listMessages },
+      undefined,
+      {
+        ...env,
+        DISCORD_PROJECT_CHANNEL_ID: officerId,
+      },
+    );
+
+    expect(result.status).toBe(503);
+    expectOnlyLookups(upstream, []);
+  });
+
+  it.each([
+    {
+      method: "GET",
+      path: `/guilds/${otherId}/members/${userId}`,
+    },
+    {
+      method: "GET",
+      path: channel,
+    },
+    {
+      method: "PUT",
+      path: `${channel}/thread-members/${userId}`,
+    },
+  ])("rejects forbidden operation without lookup: $path",
+    async (operation) => {
+      const upstream = mockLookups([]);
+
+      const result = await send(operation);
+
+      expect(result.status).toBe(403);
+      expectOnlyLookups(upstream, []);
+    },
+  );
+
+  it.each([
+    { id: otherId },
+    { guild_id: otherId },
+    { type: 2 },
+  ])("rejects invalid fixed channel metadata: %j",
+    async (override) => {
+      const upstream = mockLookups([
+        { ...ideaChannel, ...override },
+      ]);
+
+      const result = await send({
+        method: "POST",
+        path: messages,
+        payload: announcementPayload,
+      });
+
+      expect(result.status).toBe(403);
+      expectOnlyLookups(upstream, [channel]);
+    },
+  );
+
+  it.each([
+    { parent_id: otherId },
+    { guild_id: otherId },
+    { type: 0 },
+  ])("rejects out-of-scope thread: %j",
+    async (override) => {
+      const upstream = mockLookups([
+        { ...discussionThread, ...override },
+      ]);
+
+      const result = await send(addMember);
+
+      expect(result.status).toBe(403);
+      expectOnlyLookups(upstream, [thread]);
+    },
+  );
+
+  it("rejects a thread owned by another user", async () => {
+    const upstream = mockLookups([
+      { ...discussionThread, owner_id: otherId },
+      bot,
+    ]);
+
+    const result = await send(addMember);
+
+    expect(result.status).toBe(403);
+    expectOnlyLookups(upstream, [thread, "/users/@me"]);
+  });
+
+  it("rejects member addition to officer threads", async () => {
+    const upstream = mockLookups([officerThread, bot]);
+
+    const result = await send(addMember);
+
+    expect(result.status).toBe(403);
+    expectOnlyLookups(upstream, [thread, "/users/@me"]);
+  });
+
+  it("rejects posting to project threads", async () => {
+    const upstream = mockLookups([projectThread, bot]);
+
+    const result = await send({
+      method: "POST",
+      path: `${thread}/messages`,
+      payload: projectPayload,
+    });
+
+    expect(result.status).toBe(403);
+    expectOnlyLookups(upstream, [thread, "/users/@me"]);
+  });
+
+  it("rejects an invalid announcement", async () => {
+    const upstream = mockLookups([ideaChannel]);
+
+    const result = await send({
+      method: "POST",
+      path: messages,
+      payload: {
+        ...announcementPayload,
+        embeds: [],
+      },
+    });
+
+    expect(result.status).toBe(403);
+    expectOnlyLookups(upstream, [channel]);
+  });
+
+  it("rejects an invalid thread creation payload", async () => {
+    const upstream = mockLookups([ideaChannel]);
+
+    const result = await send({
+      method: "POST",
+      path: `${messages}/${messageId}/threads`,
+      payload: { name: "Test", type: 12 },
+    });
+
+    expect(result.status).toBe(403);
+    expectOnlyLookups(upstream, [channel]);
+  });
+
+  it("rejects an unauthorized mention", async () => {
+    const upstream = mockLookups([discussionThread, bot]);
+
+    const result = await send({
+      method: "POST",
+      path: `${thread}/messages`,
+      payload: {
+        ...discussionPayload,
+        content: `${discussionPayload.content} @everyone`,
+      },
+    });
+
+    expect(result.status).toBe(403);
+    expectOnlyLookups(upstream, [thread, "/users/@me"]);
+  });
+
+  it.each([403, 404, 503])(
+    "stops when channel lookup returns %i",
+    async (status) => {
+      const upstream = mockLookups([]);
+
+      upstream.mockResolvedValueOnce(
+        Response.json({ code: 10003 }, { status }),
+      );
+
+      const result = await send({
+        method: "POST",
+        path: messages,
+        payload: announcementPayload,
+      });
+
+      expect(result.status).toBe(200);
+
+      expect(await result.json()).toMatchObject({
+        status,
+        code: 10003,
+        data: null,
+      });
+
+      expectOnlyLookups(upstream, [channel]);
+    },
+  );
+
+  it.each([201, 204, 302])(
+    "does not treat metadata status %i as operation success",
+    async (status) => {
+      const upstream = mockLookups([]);
+
+      upstream.mockResolvedValueOnce(
+        status === 201
+          ? Response.json(ideaChannel, { status })
+          : new Response(null, { status }),
+      );
+
+      const result = await send({
+        method: "POST",
+        path: messages,
+        payload: announcementPayload,
+      });
+
+      expect(result.status).toBe(502);
+      expectOnlyLookups(upstream, [channel]);
+    },
+  );
+
+  it("rejects invalid Bot metadata", async () => {
+    const upstream = mockLookups([
+      discussionThread,
+      { id: botId, bot: false },
+    ]);
+
+    const result = await send(addMember);
+
+    expect(result.status).toBe(502);
+    expectOnlyLookups(upstream, [thread, "/users/@me"]);
+  });
+
+  it.each([
+    {
+      name: "discussion notice",
+      target: thread,
+      lookups: [discussionThread, bot],
+      lookupPaths: [thread, "/users/@me"],
+      payload: discussionPayload,
+    },
+    {
+      name: "officer notice",
+      target: `/channels/${officerId}`,
+      lookups: [officerChannel],
+      lookupPaths: [`/channels/${officerId}`],
+      payload: officerPayload,
+    },
+    {
+      name: "venue buttons",
+      target: thread,
+      lookups: [officerThread, bot],
+      lookupPaths: [thread, "/users/@me"],
+      payload: venuePayload,
+    },
+    {
+      name: "project draft",
+      target: `/channels/${projectId}`,
+      lookups: [projectChannel],
+      lookupPaths: [`/channels/${projectId}`],
+      payload: projectPayload,
+    },
+  ])("forwards valid $name", async ({
+    target, lookups, lookupPaths, payload,
+  }) => {
+    const upstream = mockLookups(lookups);
+
+    upstream.mockResolvedValueOnce(
+      Response.json({ id: messageId }),
+    );
+
+    const result = await send({
+      method: "POST",
+      path: `${target}/messages`,
+      payload,
+    });
+
+    expect(result.status).toBe(200);
+
+    expect(await result.json()).toMatchObject({
+      status: 200,
+      data: { id: messageId },
+    });
+
+    expect(upstream).toHaveBeenCalledTimes(
+      lookupPaths.length + 1,
+    );
+
+    lookupPaths.forEach((path, index) => {
+      const [url, options] = upstream.mock.calls[index];
+      expect(url).toBe(`${api}${path}`);
+      expect(options?.method).toBe("GET");
+      expect(options?.body).toBeUndefined();
+    });
+
+    const [url, options] =
+      upstream.mock.calls[lookupPaths.length];
+
+    expect(url).toBe(`${api}${target}/messages`);
+    expect(options?.method).toBe("POST");
+    expect(options?.body).toBe(JSON.stringify(payload));
+  });
+
+  it("allows recovery of an existing discussion thread",
+    async () => {
+      const upstream = mockLookups([discussionThread, bot]);
+
+      const result = await send({
+        method: "GET",
+        path: thread,
+      });
+
+      expect(result.status).toBe(200);
+
+      expect(await result.json()).toMatchObject({
+        status: 200,
+        data: discussionThread,
+      });
+
+      expectOnlyLookups(upstream, [thread, "/users/@me"]);
+    },
+  );
 });
