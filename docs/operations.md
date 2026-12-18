@@ -437,3 +437,54 @@ interaction_idを利用した処理追跡、
 - Google Apps Script利用制限：https://developers.google.com/apps-script/guides/services/quotas
 - Cloudflare Workers利用制限：https://developers.cloudflare.com/workers/platform/limits/
 - Discord API Rate Limits：https://discord.com/developers/docs/topics/rate-limits
+
+## 企画公開の障害復旧検証（INF4-5-5）
+
+検証日: 2026-12-18
+
+### 検証結果
+
+GASのモックテストを77件から87件に拡充した。
+全87件が成功し、失敗・スキップは0件だった。
+
+| 検証項目 | 追加件数 | 結果 |
+| --- | ---: | --- |
+| 企画公開ステータス保存失敗 | 1 | PASS |
+| 企画投稿APIのHTTP 503 | 1 | PASS |
+| 企画スレッド作成APIのHTTP 503 | 1 | PASS |
+| Discord APIのHTTP 429 | 2 | PASS |
+| WorkersのHTTP 503 | 2 | PASS |
+| Discord側で成功後の応答消失 | 2 | PASS |
+| 会場判断ボタン再操作による復旧 | 1 | PASS |
+| 合計 | 10 | PASS |
+
+会場判断情報の維持、保存IDの整合性、
+再実行による企画公開、API呼び出し回数、
+ロック解放をモック環境で確認した。
+
+別の役員が反対の会場判断を送信した場合も、
+最初の判断を維持しながら企画公開を再開できた。
+
+### テストレビューでの改善事項
+
+| ID | 改善事項 | 優先度 | 状態 |
+| --- | --- | --- | --- |
+| REV-01 | API呼び出し集計時のHTTPメソッド明示 | 中 | 未対応 |
+| REV-02 | ステータス保存失敗からの復旧後の追加実行 | 中 | 未対応 |
+| REV-03 | ボタン再操作による復旧後の追加実行 | 中 | 未対応 |
+| REV-04 | 重複したテストコードの共通化 | 低 | 未対応 |
+| REV-05 | API呼び出し回数とリソース作成成功数の分離 | 中 | 未対応 |
+
+### 残存リスク・検証上の制約
+
+- 実環境での通信障害および障害復旧は未検証。
+- 同時実行時の競合は未検証。
+- Discordの履歴反映遅延とnonceの有効期間は未検証。
+- 自動リトライおよびRetry-Afterによる待機制御は未実装・未検証。
+- 既存の企画投稿ID・スレッドID保存失敗テストには
+  検証項目を強化する余地がある。
+- API呼び出し回数と実際のリソース作成数は区別する必要がある。
+- 企画公開専用の定期実行トリガーは未設定。
+- 共有開発環境へのINF4のデプロイは保留中。
+
+今回のPASS判定はモック環境に限定する。
