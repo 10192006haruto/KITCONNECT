@@ -9,7 +9,7 @@
 
 ## 1. 目的
 
-アイデアの受付、告知、議論用スレッド、
+アイデアの受付、議論用スレッド、初回案内、
 役員による会場判断、企画公開の処理状態を管理する。
 
 アイデアや議論の本文はDiscord上で管理し、
@@ -21,7 +21,7 @@
 
 | シート名 | 用途 |
 | --- | --- |
-| Ideas | アイデア・告知・会場判断・企画の管理 |
+| Ideas | アイデア・議論用スレッド・会場判断・企画の管理 |
 | Settings | Discordの環境設定・取得位置の管理 |
 
 ### v0.1からの変更
@@ -50,7 +50,7 @@
 | status | string | Yes | アイデアの処理状態 |
 | created_at | string | Yes | アイデアの投稿日時 |
 | initial_notice_id | string | No | 議論開始案内ID |
-| announcement_message_id | string | No | 告知メッセージID |
+| announcement_message_id | string | No | 既存環境の互換用。MVPでは使用しない |
 | officer_message_id | string | No | 役員向け確認投稿ID |
 | officer_thread_id | string | No | 役員用確認スレッドID |
 | venue_required | string | No | 会場の要否 |
@@ -83,7 +83,7 @@ OPEN → VENUE_DECIDED → PROJECT_CREATED
 
 アイデアを登録した時点で設定する。
 
-議論用スレッド、告知、役員用確認スレッドの
+議論用スレッド、初回案内、役員用確認スレッドの
 作成状況は各IDの保存状態から判定する。
 
 ### VENUE_DECIDED
@@ -137,7 +137,7 @@ Discordの環境設定および新着取得位置を管理する。
 | --- | --- |
 | guild_id | 対象DiscordサーバーID |
 | idea_channel_id | アイデア投稿チャンネルID |
-| announcement_channel_id | 告知チャンネルID |
+| announcement_channel_id | 既存環境の互換用。MVPでは使用しない |
 | officer_channel_id | 役員専用チャンネルID |
 | project_channel_id | 企画投稿チャンネルID |
 | officer_role_id | 役員ロールID |
@@ -293,7 +293,7 @@ v0.2の構成および業務処理の動作を保証するものではない。
 - [ ] 同時に会場判断を行っても最初の判断を維持する
 - [ ] 権限外のユーザーによる判断を拒否する
 - [ ] 正常にステータスが遷移する
-- [ ] 再実行による告知・企画の重複が発生しない
+- [ ] 再実行による議論用スレッド・初回案内・企画の重複が発生しない
 - [ ] 途中失敗から処理を再開できる
 
 ## 13. 変更履歴

@@ -1,7 +1,6 @@
 function databaseHealthCheck() {
-  const spreadsheetId = PropertiesService
-    .getScriptProperties()
-    .getProperty("SPREADSHEET_ID");
+  const spreadsheetId =
+    PropertiesService.getScriptProperties().getProperty("SPREADSHEET_ID");
 
   if (!spreadsheetId) {
     throw new Error("SPREADSHEET_ID is not configured.");
