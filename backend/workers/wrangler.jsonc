@@ -7,6 +7,19 @@
 	"name": "kitconnect-dev",
 	"main": "src/index.ts",
 	"compatibility_date": "2026-12-10",
+	"secrets": {
+		"required": [
+			"DISCORD_BOT_TOKEN",
+			"DISCORD_PUBLIC_KEY",
+			"DISCORD_APPLICATION_ID",
+			"DISCORD_GUILD_ID",
+			"DISCORD_IDEA_CHANNEL_ID",
+			"GAS_TO_WORKER_SECRET",
+			"INTERNAL_SHARED_SECRET",
+			"GAS_WEB_APP_URL",
+			"INTERACTIONS_TEST_MODE"
+		]
+	},
 	"observability": {
 		"enabled": true
 	},

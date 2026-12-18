@@ -7,6 +7,7 @@ function prepareIdeaCheckDiscussions(ideas, candidates, settings) {
   const discord = {
     ...settings,
     botId: fetchIdeaCheckBotId(settings.worker),
+    messageHistory: new Map(),
   };
 
   for (const idea of candidates) {
@@ -38,6 +39,18 @@ function prepareIdeaCheckDiscussions(ideas, candidates, settings) {
         record,
         "initial_notice_id",
         notice.id,
+      );
+    }
+
+    if (!record.announcementMessageId) {
+      const announcement = postIdeaCheckInterestButton(idea, discord);
+
+      saveIdeaCheckArtifact(
+        ideas,
+        idea.id,
+        record,
+        "announcement_message_id",
+        announcement.id,
       );
     }
   }
@@ -94,4 +107,47 @@ function buildIdeaCheckTitle(idea) {
     .replace(/[\uD800-\uDBFF]$/, "")
     .trim();
   return title || `アイデア ${idea.id}`;
+}
+
+
+function postIdeaCheckInterestButton(idea, discord) {
+  const customId = `interest:${idea.id}`;
+
+  return postIdeaCheckMessage(
+    discord.channelId,
+    idea.id,
+    discord,
+    {
+      nonce: `a${idea.id}`,
+      content: "興味がある人は、ぜひ一緒に話しましょう！",
+      message_reference: {
+        message_id: idea.id,
+        fail_if_not_exists: true,
+      },
+      allowed_mentions: {
+        parse: [],
+        replied_user: false,
+      },
+      components: [
+        {
+          type: 1,
+          components: [
+            {
+              type: 2,
+              style: 1,
+              label: "気になる",
+              custom_id: customId,
+            },
+          ],
+        },
+      ],
+    },
+    (message) =>
+      message.message_reference?.message_id === idea.id &&
+      (message.components || []).some((row) =>
+        (row.components || []).some(
+          (component) => component.custom_id === customId,
+        ),
+      ),
+  );
 }

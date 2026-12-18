@@ -6,6 +6,7 @@ const test = require("node:test");
 const sid = (n) => String(1580000000000000000n + BigInt(n));
 const [guildId, ideaChannel, botId, userId, guide, ideaId, otherId, replyId, noticeId, manualCheckpointId] =
   Array.from({ length: 10 }, (_, i) => sid(i));
+const announcementId = sid(11);
 const sourceDirectory = path.join(__dirname, "../src");
 const sources = fs.readdirSync(sourceDirectory)
   .filter((file) => file.endsWith(".js"))
@@ -29,10 +30,10 @@ function harness({
     ["key", "value"], ["guild_id", guildId],
     ["guide_message_id", guide], ["last_idea_message_id", ""],
   ];
-  const ideas = [["idea_id", "author_id", "status", "created_at", "thread_id", "initial_notice_id"]];
+  const ideas = [["idea_id", "author_id", "status", "created_at", "thread_id", "initial_notice_id", "announcement_message_id"]];
   if (storedIdeaId) {
     ideas.push(Array(ideas[0].length).fill(""));
-    ideas.push([storedIdeaId, userId, "OPEN", "2026-12-17T12:00:00.000Z", "", ""]);
+    ideas.push([storedIdeaId, userId, "OPEN", "2026-12-17T12:00:00.000Z", "", "", ""]);
   }
   const message = (id, fields = {}) => ({
     id, timestamp: "2026-12-17T12:00:00.000Z", type: 0, author: { id: userId },
@@ -47,7 +48,7 @@ function harness({
     ]],
     [ideaId, []],
   ]);
-  const postCounts = { thread: 0, notice: 0 };
+  const postCounts = { thread: 0, notice: 0, announcement: 0 };
   let madeThread = false;
   let lockReleases = 0;
   let ideaSheetReads = 0;
@@ -144,7 +145,7 @@ function harness({
         madeThread = true;
         postCounts.thread++;
         if (reorderOnThreadCreation) {
-          ideas.splice(1, 0, [otherId, userId, "OPEN", "2026-12-17T12:00:00.000Z", "", ""]);
+          ideas.splice(1, 0, [otherId, userId, "OPEN", "2026-12-17T12:00:00.000Z", "", "", ""]);
         }
         editSettingsOnThreadCreation(settings);
         return response(201, { id: ideaId });
@@ -153,8 +154,35 @@ function harness({
       if (block && channel === ideaChannel) return response(403, { code: 40333 });
       const messages = entries.get(channel);
       if (method === "GET") return response(200, messages);
-      assert.equal(pathname, `/channels/${ideaId}/messages`);
       const body = payload;
+
+      if (channel === ideaChannel) {
+        assert.equal(pathname, `/channels/${ideaChannel}/messages`);
+        assert.equal(body.enforce_nonce, true);
+        assert.equal(body.message_reference.message_id, ideaId);
+        assert.equal(body.message_reference.fail_if_not_exists, true);
+        assert.equal(body.nonce, `a${ideaId}`);
+        assert.deepEqual(body.allowed_mentions, {
+          parse: [],
+          replied_user: false,
+        });
+        assert.equal(
+          body.components[0].components[0].custom_id,
+          `interest:${ideaId}`,
+        );
+
+        postCounts.announcement++;
+
+        const sent = message(announcementId, {
+          author: { id: botId, bot: true },
+          ...body,
+        });
+
+        messages.unshift(sent);
+        return response(200, sent);
+      }
+
+      assert.equal(pathname, `/channels/${ideaId}/messages`);
       assert.equal(body.enforce_nonce, true);
       assert.ok(!body.content.includes(`<@${sid(77)}>`));
       assert.ok(body.content.length <= 2000);
@@ -190,25 +218,24 @@ function harness({
 test("creates one thread and initial notice for a title-only idea across repeated runs", () => {
   const h = harness({ ideaContent: "ラズパイ体験会" });
   assert.equal(h.run().length, 1);
-  assert.deepEqual(h.ideas[1], [ideaId, userId, "OPEN", "2026-12-17T12:00:00.000Z", ideaId, noticeId]);
+  assert.deepEqual(h.ideas[1], [ideaId, userId, "OPEN", "2026-12-17T12:00:00.000Z", ideaId, noticeId, announcementId]);
   assert.equal(h.entries.get(ideaId)[0].content.includes("ラズパイ体験会"), true);
   assert.equal(h.checkpoint(), replyId);
   assert.equal(h.run().length, 0);
-  assert.equal(h.checkpoint(), replyId);
-  assert.deepEqual(h.postCounts, { thread: 1, notice: 1 });
+  assert.equal(h.checkpoint(), announcementId);
+  assert.deepEqual(h.postCounts, { thread: 1, notice: 1, announcement: 1 });
 });
 
 test("preserves legacy announcement values while completing the initial notice", () => {
   const h = harness({ storedIdeaId: ideaId });
   const legacyAnnouncementId = sid(100);
   h.settings.push(["announcement_channel_id", ideaChannel]);
-  h.ideas[0].push("announcement_message_id");
-  h.ideas[2].push(legacyAnnouncementId);
+  h.ideas[2][6] = legacyAnnouncementId;
 
   assert.equal(h.run().length, 0);
   assert.deepEqual(h.ideas[2].slice(4), [ideaId, noticeId, legacyAnnouncementId]);
   assert.equal(h.checkpoint(), replyId);
-  assert.deepEqual(h.postCounts, { thread: 1, notice: 1 });
+  assert.deepEqual(h.postCounts, { thread: 1, notice: 1, announcement: 0 });
 });
 
 test("fits mention-heavy excerpts in the initial notice while keeping the source link", () => {
@@ -224,9 +251,9 @@ test("finds the idea row again after a sheet reorder during the Discord request"
   const h = harness({ reorderOnThreadCreation: true });
   assert.equal(h.run().length, 1);
   assert.equal(h.ideas[1][0], otherId);
-  assert.deepEqual(h.ideas[1].slice(4), ["", ""]);
+  assert.deepEqual(h.ideas[1].slice(4), ["", "", ""]);
   assert.equal(h.ideas[2][0], ideaId);
-  assert.deepEqual(h.ideas[2].slice(4), [ideaId, noticeId]);
+  assert.deepEqual(h.ideas[2].slice(4), [ideaId, noticeId, announcementId]);
 });
 
 test("writes the checkpoint to its key after the Settings rows are reordered", () => {
@@ -248,7 +275,7 @@ test("preserves a checkpoint that was manually updated during the Discord reques
   });
   assert.throws(h.run, /last_idea_message_id が変更されました/);
   assert.equal(h.checkpoint(), manualCheckpointId);
-  assert.deepEqual(h.postCounts, { thread: 1, notice: 1 });
+  assert.deepEqual(h.postCounts, { thread: 1, notice: 1, announcement: 1 });
 });
 
 test("reuses an idea ID with surrounding whitespace even if its sheet row moves", () => {
@@ -257,18 +284,21 @@ test("reuses an idea ID with surrounding whitespace even if its sheet row moves"
   assert.equal(h.run().length, 0);
   assert.equal(h.ideas.length, 4);
   const savedIdea = h.ideas.find(([id]) => id === storedIdeaId);
-  assert.deepEqual(savedIdea.slice(4), [ideaId, noticeId]);
+  assert.deepEqual(savedIdea.slice(4), [ideaId, noticeId, announcementId]);
   assert.equal(h.checkpoint(), replyId);
 });
 
-for (const column of ["thread_id", "initial_notice_id"]) {
+for (const column of ["thread_id", "initial_notice_id", "announcement_message_id"]) {
   test(`resumes after a Discord success but failed sheet write of ${column}`, () => {
     const h = harness({ failColumn: column });
     assert.throws(h.run, /simulated sheet write failure/);
     assert.equal(h.checkpoint(), "");
     assert.equal(h.run().length, 0);
-    assert.equal(h.checkpoint(), replyId);
-    assert.deepEqual(h.postCounts, { thread: 1, notice: 1 });
+    assert.equal(
+      h.checkpoint(),
+      column === "announcement_message_id" ? announcementId : replyId,
+    );
+    assert.deepEqual(h.postCounts, { thread: 1, notice: 1, announcement: 1 });
   });
 }
 
@@ -276,24 +306,24 @@ test("retries a failed thread request without duplicating the Ideas row", () => 
   const h = harness({ threadError: { status: 403, code: 50013 } });
   assert.throws(h.run, /HTTP 403 \(code 50013, cf-ray test-ray\)/);
   assert.equal(h.ideas.length, 2);
-  assert.deepEqual(h.ideas[1].slice(4), ["", ""]);
+  assert.deepEqual(h.ideas[1].slice(4), ["", "", ""]);
   assert.equal(h.checkpoint(), "");
-  assert.deepEqual(h.postCounts, { thread: 0, notice: 0 });
+  assert.deepEqual(h.postCounts, { thread: 0, notice: 0, announcement: 0 });
 
   assert.equal(h.run().length, 0);
   assert.equal(h.ideas.length, 2);
-  assert.deepEqual(h.ideas[1].slice(4), [ideaId, noticeId]);
+  assert.deepEqual(h.ideas[1].slice(4), [ideaId, noticeId, announcementId]);
   assert.equal(h.checkpoint(), replyId);
-  assert.deepEqual(h.postCounts, { thread: 1, notice: 1 });
+  assert.deepEqual(h.postCounts, { thread: 1, notice: 1, announcement: 1 });
 });
 
 test("does not reuse an existing thread from another parent channel", () => {
   const h = harness({ failColumn: "thread_id", threadParentId: otherId });
   assert.throws(h.run, /simulated sheet write failure/);
   assert.throws(h.run, /親チャンネルが一致しません/);
-  assert.deepEqual(h.ideas[1].slice(4), ["", ""]);
+  assert.deepEqual(h.ideas[1].slice(4), ["", "", ""]);
   assert.equal(h.checkpoint(), "");
-  assert.deepEqual(h.postCounts, { thread: 1, notice: 0 });
+  assert.deepEqual(h.postCounts, { thread: 1, notice: 0, announcement: 0 });
 });
 
 test("does not advance the checkpoint when Discord returns an error through the Worker", () => {
@@ -315,14 +345,14 @@ test("does not advance the checkpoint when the Worker rejects GAS authentication
 test("records ideas through the deployed read route and leaves them eligible for discussion setup", () => {
   const h = harness();
   assert.equal(h.record().length, 1);
-  assert.deepEqual(h.ideas[1], [ideaId, userId, "OPEN", "2026-12-17T12:00:00.000Z", "", ""]);
+  assert.deepEqual(h.ideas[1], [ideaId, userId, "OPEN", "2026-12-17T12:00:00.000Z", "", "", ""]);
   assert.equal(h.record().length, 0);
   assert.equal(h.checkpoint(), "");
-  assert.deepEqual(h.postCounts, { thread: 0, notice: 0 });
+  assert.deepEqual(h.postCounts, { thread: 0, notice: 0, announcement: 0 });
 
   assert.equal(h.run().length, 0);
   assert.equal(h.checkpoint(), replyId);
-  assert.deepEqual(h.postCounts, { thread: 1, notice: 1 });
+  assert.deepEqual(h.postCounts, { thread: 1, notice: 1, announcement: 1 });
 });
 
 test("preserves Discord errors from the deployed read route without writing a row", () => {

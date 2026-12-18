@@ -1,5 +1,5 @@
 // Called by the GAS interaction handler after authenticating the Workers-to-GAS request
-// and checking that the operation is the "interested" button.
+// and checking that the operation is the "interest" button.
 function joinIdeaThread_(interaction) {
   const { ideaId, userId, guildId } = interaction || {};
   if (![ideaId, userId, guildId].every(isIdeaThreadDiscordId_)) {
@@ -20,11 +20,8 @@ function joinIdeaThread_(interaction) {
     const worker = readDiscordWorkerConfig(properties);
 
     const spreadsheet = SpreadsheetApp.openById(spreadsheetId);
-    const configuredGuildId = findIdeaThreadValue_(
-      spreadsheet.getSheetByName("Settings"),
-      "key",
-      "value",
-      "guild_id",
+    const configuredGuildId = normalizeStoredIdeaThreadId_(
+      findIdeaThreadValue_(spreadsheet.getSheetByName("Settings"), "key", "value", "guild_id"),
     );
     if (!isIdeaThreadDiscordId_(configuredGuildId)) {
       throw new Error("Settings.guild_id must be a Discord ID stored as text.");
@@ -36,11 +33,8 @@ function joinIdeaThread_(interaction) {
       );
     }
 
-    const threadId = findIdeaThreadValue_(
-      spreadsheet.getSheetByName("Ideas"),
-      "idea_id",
-      "thread_id",
-      ideaId,
+    const threadId = normalizeStoredIdeaThreadId_(
+      findIdeaThreadValue_(spreadsheet.getSheetByName("Ideas"), "idea_id", "thread_id", ideaId),
     );
     if (!threadId) {
       return ideaThreadFailure_(
@@ -114,6 +108,10 @@ function isIdeaThreadDiscordId_(value) {
   return typeof value === "string" && /^\d{17,20}$/.test(value);
 }
 
+function normalizeStoredIdeaThreadId_(value) {
+  return typeof value === "string" ? value.trim() : value;
+}
+
 function findIdeaThreadValue_(sheet, keyHeader, valueHeader, key) {
   if (!sheet) {
     throw new Error(`Missing sheet for ${keyHeader} and ${valueHeader}.`);
@@ -126,7 +124,7 @@ function findIdeaThreadValue_(sheet, keyHeader, valueHeader, key) {
       `Missing columns in ${sheet.getName()}: ${keyHeader}, ${valueHeader}.`,
     );
   }
-  return rows.find((row) => row[keyColumn] === key)?.[valueColumn];
+  return rows.find((row) => normalizeStoredIdeaThreadId_(row[keyColumn]) === key)?.[valueColumn];
 }
 
 function ideaThreadFailure_(code, message) {

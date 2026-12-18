@@ -22,7 +22,7 @@
 | `GET` | `/channels/{channelId}/messages?limit=100` と任意の `&before={messageId}` | アイデア投稿先からの新着取得と、議論用スレッドでの既存の初回案内の検索 |
 | `POST` | `/channels/{channelId}/messages/{messageId}/threads` | 元投稿からスレッドを作成する。`payload.name` にタイトルが入る |
 | `GET` | `/channels/{messageId}` | 作成済みのスレッドを取得し、`parent_id` が元チャンネルと一致するか確認する |
-| `POST` | `/channels/{channelId}/messages` | 議論用スレッドに初回案内を投稿する。GAS が指定した `allowed_mentions`、`nonce`、`enforce_nonce` を引き継ぐ |
+| `POST` | `/channels/{channelId}/messages` | 議論用スレッドに初回案内を投稿する。GASが指定した `allowed_mentions`、`components`、`message_reference`、`nonce`、`enforce_nonce` を引き継ぐ。参加ボタンは元投稿チャンネルへの返信に配置する |
 
 Worker が Discord の応答を受け取った場合は、外側を HTTP `200` にし、Discord の HTTP ステータスを JSON 内の `status` に入れる。`data` は成功時の Discord 応答、`code` は Discord のエラーコード、`ray` は Discord 側の `cf-ray`。該当する値がない項目は `null` を返す。Worker の認証に失敗した場合は外側を HTTP `401`、Discord に接続できなかった場合は HTTP `502` にする。
 
