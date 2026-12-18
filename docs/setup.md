@@ -83,10 +83,11 @@ GASのスクリプト プロパティは `DISCORD_WORKER_BASE_URL`、`GAS_TO_WOR
 | --- | --- |
 | `DISCORD_WORKER_BASE_URL` | デプロイ済みの開発用WorkerのHTTPSベースURL |
 | `GAS_TO_WORKER_SECRET` | 開発用WorkerでGASからの認証に使う共有シークレットと同じ値 |
+| `INTERNAL_SHARED_SECRET` | WorkerからのHMAC署名検証用共有シークレット |
 | `DISCORD_IDEA_CHANNEL_ID` | `#これやりたい！` のチャンネルID |
 | `SPREADSHEET_ID` | `Settings` と `Ideas` が入った開発用スプレッドシートのID |
 
-シートの列は [データベース仕様](database.md) に沿って用意する。`Settings` に `guild_id`、`guide_message_id`、`officer_channel_id`、`officer_role_id` を書式なしテキストで設定する。`last_idea_message_id` が空欄または未登録なら、ガイドより後の投稿を対象とする。
+シートの列は [データベース仕様](database.md) に沿って用意する。`Settings` に `guild_id`、`idea_channel_id`、`guide_message_id`、`officer_channel_id`、`officer_role_id`、`project_channel_id` を書式なしテキストで設定する。`last_idea_message_id` が空欄または未登録なら、ガイドより後の投稿を対象とする。
 
 Botには [チャンネルごとの権限](discord-permissions.md) を付ける。投稿内容を案内に引き継ぐには Message Content Intent を有効にする。
 
@@ -107,7 +108,19 @@ Botには [チャンネルごとの権限](discord-permissions.md) を付ける�
 3. Ideas に両方のIDが保存され、ステータスが `PROJECT_CREATED` になることを確認する。
 4. 再操作しても企画が重複しないことを確認する。
 
-公開に失敗した場合は会場判断を維持し、`VENUE_DECIDED` のまま残す。GASで `publishPendingProjects` を手動実行するか、時間主導トリガー（1分間隔）を設定して未公開の企画を再処理する。
+公開に失敗した場合は会場判断を維持し、
+`VENUE_DECIDED` のまま残す。
+
+GASで `publishPendingProjects` を手動実行し、
+未公開の企画を再処理できる。
+
+この関数の時間主導トリガーは任意とし、
+MVPの必須設定には含めない。
+
+定期実行を追加する場合は管理担当者と合意し、
+実行間隔、処理時間、無料枠への影響を確認する。
+
+同一処理のトリガーを重複登録しない。
 
 ## 4. Cloudflare Workers開発環境の構築
 
@@ -126,14 +139,65 @@ npm run dev
 curl -i http://localhost:8787
 ```
 
+### Discord API認可の設定（INF-5）
+
+Workersには以下の認可用設定が必要となる。
+
+| Workersの設定名 | Settingsの対応キー |
+| --- | --- |
+| `DISCORD_GUILD_ID` | `guild_id` |
+| `DISCORD_IDEA_CHANNEL_ID` | `idea_channel_id` |
+| `DISCORD_OFFICER_CHANNEL_ID` | `officer_channel_id` |
+| `DISCORD_PROJECT_CHANNEL_ID` | `project_channel_id` |
+
+IDは17〜20桁の数字文字列とし、
+3つのチャンネルIDは互いに異なる必要がある。
+
+GASの `DISCORD_IDEA_CHANNEL_ID` も
+WorkersおよびSettingsの値と一致させる。
+
+ローカル開発ではGit管理対象外の `.dev.vars` に
+必要な設定を用意する。
+
+実際のDiscord APIへの接続には
+開発用Botと開発用サーバーを使用する。
+
+共有開発Workerでは管理担当者が設定を登録する。
+ローカル設定の変更はデプロイ済みWorkerに反映されない。
+
+必須設定が不足または不正な場合は
+Discord API操作を拒否する（Fail Closed）。
+
+詳細は以下を参照する。
+
+- [Discord権限仕様書](discord-permissions.md)
+- [Secrets管理仕様書](secrets.md)
+- [デプロイ手順書](deployment.md)
+
 ## 5. 型チェック・テスト
 
 `backend/workers/` で実行する。
 
 ```bash
+npm run cf-typegen
 npx tsc --noEmit
 npm test -- --run
 ```
+
+Wranglerの設定やバインディング変更後は
+型定義を再生成し、差分を確認する。
+
+GASのテストは `backend/gas/` で実行する。
+
+```bash
+npm test
+```
+
+認可処理の変更時は許可・拒否の両方と
+BE1〜BE4の回帰テストを確認する。
+
+ローカルテストの成功だけでは
+実環境での動作を保証しない。
 
 ## 6. 開発環境へのデプロイ
 
@@ -146,12 +210,42 @@ npx wrangler whoami
 
 デプロイ先が開発用Workerであることを確認する。
 
+共有開発環境へのデプロイ前には以下を確認する。
+
+- [ ] 管理担当者の承認を得ている。
+- [ ] 必須設定がすべて登録されている。
+- [ ] 認可用IDが開発用Settingsと一致する。
+- [ ] Bot・GAS・DBが同じ開発環境を参照している。
+- [ ] 既存のSecretsと環境変数が維持される。
+- [ ] 型チェックと回帰テストが成功している。
+- [ ] 切り戻し先を確認している。
+- [ ] 定期実行と業務操作の停止方法を確認している。
+
+既存の環境変数を意図せず上書きしないよう、
+Wrangler設定とデプロイオプションを確認する。
+
+ダッシュボードで管理する既存の環境変数を維持するため、
+--keep-varsを指定する。
+
+このオプションはすべての設定やSecretsの維持を
+保証するものではない。
+
+デプロイ前後で必須設定と対象環境の整合性を確認する。
+
 ```bash
-npx wrangler deploy --dry-run
-npm run deploy
+npx wrangler deploy --dry-run --keep-vars
+npm run deploy -- --keep-vars
 ```
 
 デプロイされたURLへHTTPリクエストを送信し、正常な応答を確認する。
+
+ルートURLの正常応答だけでは、
+Discord API認可やGAS連携の成功を保証しない。
+
+認証付きDiscord取得処理とBE1〜BE4の業務処理を確認する。
+認可違反の操作が拒否されることも確認する。
+
+確認完了後に通常運用を再開する。
 
 ## 7. セキュリティ上の注意事項
 
@@ -165,6 +259,21 @@ npm run deploy
 - Discord Botトークン
 - APIトークン
 - サービス間認証の秘密情報
+
+Discord BotトークンはWorkersで管理し、
+GASには保存しない。
+
+GASからWorkersへの認証には
+`GAS_TO_WORKER_SECRET` を使用する。
+
+WorkersからGASへのHMAC署名には
+`INTERNAL_SHARED_SECRET` を使用する。
+
+2つの共有シークレットには異なる値を使用し、
+開発環境と本番環境でも分離する。
+
+認証情報の管理と更新については
+[Secrets管理仕様書](secrets.md)を参照する。
 
 本番環境へのデプロイは、チーム内で合意してから行う。
 

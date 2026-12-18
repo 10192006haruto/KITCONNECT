@@ -1,99 +1,333 @@
-const discordApi = "https://discord.com/api/v10";
-const snowflake = "[0-9]{17,20}";
-const channel = `/channels/${snowflake}`;
-const channelMessages = `${channel}/messages`;
-const allowedPaths = {
-	GET: [
-		/^\/users\/@me$/,
-		new RegExp(`^${channel}$`),
-		new RegExp(`^${channelMessages}\\?limit=(100|[1-9][0-9]?)(?:&before=${snowflake})?$`),
-		new RegExp(`^/guilds/${snowflake}/members/${snowflake}$`),
-	],
-	POST: [new RegExp(`^${channelMessages}(?:/${snowflake}/threads)?$`)],
-	PUT: [new RegExp(`^${channel}/thread-members/${snowflake}$`)],
-};
+import { logDiscordDenial } from "./discord-security-log";
+import type { DiscordOperation } from "./discord-operation";
+import {
+  getFixedChannelKind,
+  isChannelOperationAllowed,
+  isDiscordId,
+  readDiscordAuthorizationConfig,
+  resolveChannelKind,
+} from "./discord-authorization";
+
+import type {
+  DiscordAuthorizationEnv,
+} from "./discord-authorization";
+
+import {
+  requestDiscordApi,
+} from "./discord-client";
+
+import type {
+  DiscordApiResult,
+} from "./discord-client";
+
+import {
+  classifyDiscordOperation,
+} from "./discord-operation";
+
+import {
+  isRecord,
+  isValidMessagePayload,
+  isValidThreadPayload,
+} from "./discord-payload";
+
+interface DiscordProxyEnv extends DiscordAuthorizationEnv {
+  GAS_TO_WORKER_SECRET?: string;
+  WORKER_GAS_SHARED_SECRET?: string;
+  DISCORD_BOT_TOKEN?: string;
+}
 
 type DiscordRequest = {
-	method: keyof typeof allowedPaths;
-	path: string;
-	payload?: object;
+  method: "GET" | "POST" | "PUT";
+  path: string;
+  payload?: object;
 };
 
-export async function handleDiscordRequest(request: Request, env: { GAS_TO_WORKER_SECRET?: string; WORKER_GAS_SHARED_SECRET?: string; DISCORD_BOT_TOKEN?: string }): Promise<Response> {
-	if (request.method !== "POST") {
-		return Response.json({ error: "method_not_allowed" }, { status: 405, headers: { Allow: "POST" } });
-	}
-	const secret = env.GAS_TO_WORKER_SECRET || env.WORKER_GAS_SHARED_SECRET;
-	if (!secret || !env.DISCORD_BOT_TOKEN) {
-		return Response.json({ error: "worker_not_configured" }, { status: 503 });
-	}
-	if (!isAuthorized(request, secret)) {
-		return Response.json({ error: "unauthorized" }, { status: 401 });
-	}
-
-	let operation: unknown;
-	try {
-		operation = await request.json();
-	} catch {
-		return Response.json({ error: "invalid_json" }, { status: 400 });
-	}
-	if (!isDiscordRequest(operation)) {
-		return Response.json({ error: "invalid_discord_request" }, { status: 400 });
-	}
-
-	try {
-		const { method, path, payload } = operation;
-		const headers = new Headers({
-			Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`,
-			"User-Agent": "DiscordBot (https://github.com/10192006haruto/KITCONNECT, 0.1.0)",
-		});
-		if (payload !== undefined) {
-			headers.set("Content-Type", "application/json");
-		}
-		const upstream = await fetch(`${discordApi}${path}`, {
-			method,
-			headers,
-			body: payload === undefined ? undefined : JSON.stringify(payload),
-			redirect: "manual",
-			cache: "no-store",
-			signal: AbortSignal.timeout(15_000),
-		});
-		let data: unknown = null;
-		if (upstream.status !== 204) {
-			try {
-				data = await upstream.json();
-			} catch (error) {
-				if (upstream.ok) throw error;
-			}
-		}
-		const code = data && typeof data === "object" && "code" in data && typeof data.code === "number" ? data.code : null;
-		return Response.json(
-			{ status: upstream.status, data: upstream.ok ? data : null, code, ray: upstream.headers.get("cf-ray") },
-			{ headers: { "Cache-Control": "no-store" } },
-		);
-	} catch {
-		return Response.json({ error: "discord_request_failed" }, { status: 502 });
-	}
+function jsonError(
+  error: string,
+  status: number,
+): Response {
+  return Response.json(
+    { error },
+    {
+      status,
+      headers: { "Cache-Control": "no-store" },
+    },
+  );
 }
 
-function isAuthorized(request: Request, secret: string): boolean {
-	const encoder = new TextEncoder();
-	const expected = encoder.encode(`Bearer ${secret}`);
-	const actual = encoder.encode(request.headers.get("Authorization") ?? "");
-	return actual.length === expected.length && crypto.subtle.timingSafeEqual(actual, expected);
+function discordResponse(
+  result: DiscordApiResult,
+): Response {
+  return Response.json(result, {
+    headers: { "Cache-Control": "no-store" },
+  });
 }
 
-function isDiscordRequest(value: unknown): value is DiscordRequest {
-	if (!value || typeof value !== "object" || !("method" in value) || !("path" in value)) {
-		return false;
-	}
-	const { method, path } = value;
-	if ((method !== "GET" && method !== "POST" && method !== "PUT") || typeof path !== "string" || /\s/.test(path)) {
-		return false;
-	}
-	const payload = "payload" in value ? value.payload : undefined;
-	const validPayload = method === "POST"
-		? payload !== null && typeof payload === "object" && !Array.isArray(payload)
-		: payload === undefined;
-	return validPayload && allowedPaths[method].some((pattern) => pattern.test(path));
+function deny(
+  reason: Parameters<typeof logDiscordDenial>[2],
+  operation: DiscordOperation["kind"],
+): Response {
+  logDiscordDenial(
+    "discord_proxy", operation, reason, 403,
+  );
+  return jsonError("discord_operation_forbidden", 403);
+}
+
+export async function handleDiscordRequest(
+  request: Request,
+  env: DiscordProxyEnv,
+): Promise<Response> {
+  if (request.method !== "POST") {
+    logDiscordDenial(
+      "discord_proxy", "unknown", "method_not_allowed", 405,
+    );
+    return Response.json(
+      { error: "method_not_allowed" },
+      {
+        status: 405,
+        headers: {
+          Allow: "POST",
+          "Cache-Control": "no-store",
+        },
+      },
+    );
+  }
+
+  const secret =
+    env.GAS_TO_WORKER_SECRET ||
+    env.WORKER_GAS_SHARED_SECRET;
+
+  const token = env.DISCORD_BOT_TOKEN;
+
+  if (!secret || !token) {
+    logDiscordDenial("discord_proxy", "unknown", "invalid_configuration", 503);
+    return jsonError("worker_not_configured", 503);
+  }
+
+  if (!isAuthorized(request, secret)) {
+    logDiscordDenial("discord_proxy", "unknown", "unauthorized", 401);
+    return jsonError("unauthorized", 401);
+  }
+
+  let operation: unknown;
+
+  try {
+    operation = await request.json();
+  } catch {
+    logDiscordDenial("discord_proxy", "unknown", "invalid_json", 400);
+    return jsonError("invalid_json", 400);
+  }
+
+  if (!isDiscordRequest(operation)) {
+    logDiscordDenial("discord_proxy", "unknown", "invalid_discord_request", 400);
+    return jsonError("invalid_discord_request", 400);
+  }
+
+  const { method, path, payload } = operation;
+  const target = classifyDiscordOperation(method, path);
+
+  if (!target) {
+    logDiscordDenial("discord_proxy", "unknown", "invalid_discord_request", 400);
+    return jsonError("invalid_discord_request", 400);
+  }
+
+  const config = readDiscordAuthorizationConfig(env);
+
+  if (!config) {
+    logDiscordDenial(
+      "discord_proxy", target.kind,
+      "invalid_configuration", 503,
+    );
+
+    return jsonError("worker_not_configured", 503);
+  }
+
+  const signal = AbortSignal.timeout(15_000);
+
+  try {
+    if (target.kind === "get_bot") {
+      return discordResponse(
+        await requestDiscordApi(
+          token, method, path, payload, signal,
+        ),
+      );
+    }
+
+    if (target.kind === "get_guild_member") {
+      if (target.guildId !== config.guildId) {
+        return deny("guild_not_allowed", target.kind);
+      }
+
+      return discordResponse(
+        await requestDiscordApi(
+          token, method, path, payload, signal,
+        ),
+      );
+    }
+
+    const channelId = target.channelId;
+
+    const fixedKind = getFixedChannelKind(
+      channelId,
+      config,
+    );
+
+    if (
+      fixedKind &&
+      !isChannelOperationAllowed(fixedKind, target.kind)
+    ) {
+      return deny("operation_not_allowed", target.kind);
+    }
+
+    const channelResult = await requestDiscordApi(
+      token,
+      "GET",
+      `/channels/${channelId}`,
+      undefined,
+      signal,
+    );
+
+    if (channelResult.status !== 200) {
+      const upstreamError = channelResult.status >= 400;
+
+      logDiscordDenial(
+        "discord_proxy", target.kind,
+        "channel_lookup_failed",
+        upstreamError ? 200 : 502,
+        channelResult,
+      );
+
+      if (!upstreamError) {
+        return jsonError("discord_request_failed", 502);
+      }
+
+      return discordResponse({
+        ...channelResult,
+        data: null,
+      });
+    }
+
+    let botId: string | undefined;
+
+    if (!fixedKind) {
+      const data = channelResult.data;
+
+      if (
+        !isRecord(data) ||
+        data.id !== channelId ||
+        data.guild_id !== config.guildId ||
+        data.type !== 11 ||
+        !isDiscordId(data.parent_id) ||
+        !getFixedChannelKind(data.parent_id, config)
+      ) {
+        return deny("thread_scope_not_allowed", target.kind);
+      }
+
+      const botResult = await requestDiscordApi(
+        token,
+        "GET",
+        "/users/@me",
+        undefined,
+        signal,
+      );
+
+      if (
+        botResult.status !== 200 ||
+        !isRecord(botResult.data) ||
+        !isDiscordId(botResult.data.id) ||
+        botResult.data.bot !== true
+      ) {
+        logDiscordDenial(
+          "discord_proxy", target.kind,
+          "bot_lookup_failed", 502, botResult,
+        );
+        return jsonError("bot_lookup_failed", 502);
+      }
+
+      botId = botResult.data.id;
+    }
+
+    const kind = resolveChannelKind(
+      channelId,
+      channelResult.data,
+      config,
+      botId,
+    );
+
+    if (!kind) {
+      return deny("channel_not_allowed", target.kind);
+    }
+
+    if (!isChannelOperationAllowed(kind, target.kind)) {
+      return deny("operation_not_allowed", target.kind);
+    }
+
+    if (
+      target.kind === "create_thread" &&
+      !isValidThreadPayload(payload)
+    ) {
+      return deny("invalid_thread_payload", target.kind);
+    }
+
+    if (
+      target.kind === "send_message" &&
+      !isValidMessagePayload(kind, payload, channelId)
+    ) {
+      return deny("invalid_message_payload", target.kind);
+    }
+
+    if (target.kind === "get_channel") {
+      return discordResponse(channelResult);
+    }
+
+    return discordResponse(
+      await requestDiscordApi(
+        token, method, path, payload, signal,
+      ),
+    );
+  } catch {
+    logDiscordDenial(
+      "discord_proxy", target.kind,
+      "discord_request_failed", 502,
+    );
+    return jsonError("discord_request_failed", 502);
+  }
+}
+
+function isAuthorized(
+  request: Request,
+  secret: string,
+): boolean {
+  const encoder = new TextEncoder();
+  const expected = encoder.encode(`Bearer ${secret}`);
+  const actual = encoder.encode(
+    request.headers.get("Authorization") ?? "",
+  );
+
+  return actual.length === expected.length &&
+    crypto.subtle.timingSafeEqual(actual, expected);
+}
+
+function isDiscordRequest(
+  value: unknown,
+): value is DiscordRequest {
+  if (!isRecord(value)) {
+    return false;
+  }
+
+  const { method, path, payload } = value;
+
+  if (
+    (method !== "GET" &&
+      method !== "POST" &&
+      method !== "PUT") ||
+    typeof path !== "string" ||
+    /\s/.test(path)
+  ) {
+    return false;
+  }
+
+  return method === "POST"
+    ? isRecord(payload)
+    : payload === undefined;
 }
