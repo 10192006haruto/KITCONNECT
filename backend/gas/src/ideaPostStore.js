@@ -11,6 +11,7 @@ function openIdeaCheckSheets(spreadsheetId) {
     "created_at",
     "thread_id",
     "initial_notice_id",
+    "announcement_message_id",
   ]);
   return { settings, ideas };
 }
@@ -175,6 +176,7 @@ function getIdeaCheckRecords({ sheet, columns }) {
       rowNumber: index + 2,
       threadId: row[columns.thread_id],
       initialNoticeId: row[columns.initial_notice_id],
+      announcementMessageId: row[columns.announcement_message_id],
     });
   });
   return records;

@@ -50,7 +50,7 @@
 | status | string | Yes | アイデアの処理状態 |
 | created_at | string | Yes | アイデアの投稿日時 |
 | initial_notice_id | string | No | 議論開始案内ID |
-| announcement_message_id | string | No | 既存環境の互換用。MVPでは使用しない |
+| announcement_message_id | string | No | アイデア投稿チャンネルのボタン付き返信ID |
 | officer_message_id | string | No | 役員向け確認投稿ID |
 | officer_thread_id | string | No | 役員用確認スレッドID |
 | venue_required | string | No | 会場の要否 |
