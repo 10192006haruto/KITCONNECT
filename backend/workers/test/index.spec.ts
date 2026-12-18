@@ -224,13 +224,7 @@ describe("Button Interactions", () => {
       mockFetch.mock.calls[0][1].body,
     );
 
-    expect(JSON.parse(sentBody.payload)).toEqual({
-      action,
-      idea_id: ideaId,
-      user_id: userId,
-      guild_id: guildId,
-      interaction_id: interactionId,
-    });
+    expect(JSON.parse(sentBody.payload)).toEqual({ action: "health_check" });
 
     expect(sentBody.signature).toMatch(/^[0-9a-f]{64}$/);
 

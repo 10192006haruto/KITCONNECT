@@ -208,9 +208,9 @@ export default {
       ctx.waitUntil(
         (async () => {
           try {
-            const result = await sendGasAction(env, action);
+            const result = await sendGasAction(env, testMode ? { action: "health_check" } : action);
 
-            let content = result.message || "議論用スレッドに参加できませんでした。時間をおいて再度お試しください。";
+            let content = result.message || "参加状態を確認できませんでした。時間をおいて再度お試しください。";
             if (testMode) {
               content = result.success
                 ? "✅ 接続テスト成功！操作データをGASで受信しました。"

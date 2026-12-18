@@ -7,6 +7,7 @@ function prepareIdeaCheckDiscussions(ideas, candidates, settings) {
   const discord = {
     ...settings,
     botId: fetchIdeaCheckBotId(settings.worker),
+    messageHistory: new Map(),
   };
 
   for (const idea of candidates) {

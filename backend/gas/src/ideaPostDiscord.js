@@ -71,20 +71,35 @@ function createIdeaCheckThread(ideaId, title, { channelId, worker }) {
 function postIdeaCheckMessage(
   channelId,
   ideaId,
-  { worker, botId },
+  { worker, botId, messageHistory },
   payload,
   matches,
 ) {
-  const existing = fetchNewIdeaCheckMessages(channelId, ideaId, worker).find(
+  let history = messageHistory.get(channelId);
+  if (!history) {
+    history = {
+      afterMessageId: ideaId,
+      messages: fetchNewIdeaCheckMessages(channelId, ideaId, worker),
+    };
+    messageHistory.set(channelId, history);
+  } else if (isIdeaCheckIdAfter(history.afterMessageId, ideaId)) {
+    const older = fetchNewIdeaCheckMessages(channelId, ideaId, worker);
+    const known = new Set(history.messages.map((message) => message.id));
+    history.messages.push(...older.filter((message) => !known.has(message.id)));
+    history.afterMessageId = ideaId;
+  }
+  const existing = history.messages.find(
     (message) => message.author?.id === botId && matches(message),
   );
   if (existing) {
     return existing;
   }
-  return fetchIdeaCheckData(`/channels/${channelId}/messages`, worker, {
+  const posted = fetchIdeaCheckData(`/channels/${channelId}/messages`, worker, {
     ...payload,
     enforce_nonce: true,
   });
+  history.messages.push(posted);
+  return posted;
 }
 
 function fetchIdeaCheckData(path, worker, payload) {
