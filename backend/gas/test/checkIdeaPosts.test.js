@@ -23,6 +23,8 @@ function harness({
   announcementChannelId = announceChannel,
   ideaContent = "ラズパイ体験会 @everyone <@" + sid(77) + ">",
   reorderOnThreadCreation = false,
+  editSettingsOnThreadCreation = () => {},
+  storedIdeaId = "",
 } = {}) {
   const settings = [
     ["key", "value"], ["guild_id", guildId],
@@ -32,6 +34,10 @@ function harness({
     settings.push(["announcement_channel_id", announcementChannelId]);
   }
   const ideas = [["idea_id", "author_id", "status", "created_at", "thread_id", "initial_notice_id", "announcement_message_id"]];
+  if (storedIdeaId) {
+    ideas.push(Array(ideas[0].length).fill(""));
+    ideas.push([storedIdeaId, userId, "OPEN", "2026-12-17T12:00:00.000Z", "", "", ""]);
+  }
   const message = (id, fields = {}) => ({
     id, timestamp: "2026-12-17T12:00:00.000Z", type: 0, author: { id: userId },
     content: ideaContent,
@@ -143,6 +149,7 @@ function harness({
         if (reorderOnThreadCreation) {
           ideas.splice(1, 0, [otherId, userId, "OPEN", "2026-12-17T12:00:00.000Z", "", "", ""]);
         }
+        editSettingsOnThreadCreation(settings);
         return response(201, { id: ideaId });
       }
       const channel = pathname.split("/")[2];
@@ -182,6 +189,7 @@ function harness({
     record: () => context.recordIdeaPosts(),
     ideas,
     entries,
+    settings,
     checkpoint: () => settings.find(([key]) => key === "last_idea_message_id")[1],
     postCounts,
     lockReleases: () => lockReleases,
@@ -237,6 +245,38 @@ test("finds the idea row again after a sheet reorder during the Discord request"
   assert.deepEqual(h.ideas[1].slice(4), ["", "", ""]);
   assert.equal(h.ideas[2][0], ideaId);
   assert.deepEqual(h.ideas[2].slice(4), [ideaId, noticeId, announceId]);
+});
+
+test("writes the checkpoint to its key after the Settings rows are reordered", () => {
+  const h = harness({
+    editSettingsOnThreadCreation(settings) {
+      [settings[1], settings[3]] = [settings[3], settings[1]];
+    },
+  });
+  assert.equal(h.run().length, 1);
+  assert.equal(h.checkpoint(), replyId);
+  assert.deepEqual(h.settings[3], ["guild_id", guildId]);
+});
+
+test("preserves a checkpoint that was manually updated during the Discord request", () => {
+  const h = harness({
+    editSettingsOnThreadCreation(settings) {
+      settings.find(([key]) => key === "last_idea_message_id")[1] = announceId;
+    },
+  });
+  assert.throws(h.run, /last_idea_message_id が変更されました/);
+  assert.equal(h.checkpoint(), announceId);
+  assert.deepEqual(h.postCounts, { thread: 1, notice: 1, announce: 1 });
+});
+
+test("reuses an idea ID with surrounding whitespace even if its sheet row moves", () => {
+  const storedIdeaId = ` ${ideaId} `;
+  const h = harness({ storedIdeaId, reorderOnThreadCreation: true });
+  assert.equal(h.run().length, 0);
+  assert.equal(h.ideas.length, 4);
+  const savedIdea = h.ideas.find(([id]) => id === storedIdeaId);
+  assert.deepEqual(savedIdea.slice(4), [ideaId, noticeId, announceId]);
+  assert.equal(h.checkpoint(), replyId);
 });
 
 test("recognizes the old button ID when completing a failed announcement save", () => {

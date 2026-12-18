@@ -139,9 +139,15 @@ function appendIdeaCheckPosts({ sheet, columns, width }, candidates) {
   return saved;
 }
 
-function writeIdeaCheckCheckpoint({ sheet, columns }, checkpoint, messageId) {
-  const row = checkpoint?.rowNumber ?? sheet.getLastRow() + 1;
-  if (!checkpoint) {
+function writeIdeaCheckCheckpoint(settings, checkpoint, messageId) {
+  const { sheet, columns } = settings;
+  const currentCheckpoint = readIdeaCheckSettings(settings).checkpoint;
+  if (currentCheckpoint?.id !== checkpoint?.id) {
+    throw new Error("処理中に Settings の last_idea_message_id が変更されました。");
+  }
+
+  const row = currentCheckpoint?.rowNumber ?? sheet.getLastRow() + 1;
+  if (!currentCheckpoint) {
     ensureIdeaCheckRows(sheet, row);
     sheet.getRange(row, columns.key + 1).setValue("last_idea_message_id");
   }
@@ -161,15 +167,21 @@ function ensureIdeaCheckRows(sheet, lastRequiredRow) {
 
 function getIdeaCheckRecords({ sheet, columns }) {
   const [, ...rows] = sheet.getDataRange().getValues();
-  return new Map(rows.map((row, index) => [
-    row[columns.idea_id],
-    {
+  const records = new Map();
+  rows.forEach((row, index) => {
+    const value = row[columns.idea_id];
+    if (value === "") {
+      return;
+    }
+    const ideaId = readIdeaCheckId(value, "Ideas の idea_id");
+    records.set(ideaId, {
       rowNumber: index + 2,
       threadId: row[columns.thread_id],
       initialNoticeId: row[columns.initial_notice_id],
       announcementMessageId: row[columns.announcement_message_id],
-    },
-  ]));
+    });
+  });
+  return records;
 }
 
 function saveIdeaCheckArtifact(ideas, ideaId, record, column, value) {
@@ -178,7 +190,7 @@ function saveIdeaCheckArtifact(ideas, ideaId, record, column, value) {
   let { rowNumber } = record;
   // A sheet editor can reorder rows while the Discord request is in flight.
   const [[currentIdeaId]] = sheet.getRange(rowNumber, columns.idea_id + 1).getValues();
-  if (currentIdeaId !== ideaId) {
+  if (typeof currentIdeaId !== "string" || currentIdeaId.trim() !== ideaId) {
     rowNumber = getIdeaCheckRecords(ideas).get(ideaId)?.rowNumber;
     if (!rowNumber) {
       throw new Error(`Ideas に元投稿 ${ideaId} の行がありません。`);
