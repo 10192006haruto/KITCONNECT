@@ -75,7 +75,7 @@ GASのスクリプト プロパティは `DISCORD_WORKER_BASE_URL`、`GAS_TO_WOR
 
 ### アイデア投稿の登録・スレッド作成・初回案内を確認する
 
-実行する関数は `checkIdeaPosts`。GASエディタへ手動で反映する場合は、`checkIdeaPosts.js`、`ideaPostStore.js`、`ideaPostDiscord.js`、`ideaPostDiscussion.js`、`discordWorker.js` を同じGASプロジェクトに入れる。GASは開発用Workerを通じてDiscord APIを利用する。 [Worker連携仕様](be1-worker-handoff.md)
+実行する関数は `checkIdeaPosts`。GASエディタへ手動で反映する場合は、`checkIdeaPosts.js`、`ideaPostStore.js`、`ideaPostDiscord.js`、`ideaPostDiscussion.js`、`officerDiscussion.js`、`venueDecision.js`、`interactionReceiver.js`、`joinIdeaThread.js`、`discordWorker.js` を同じGASプロジェクトに入れる。GASは開発用Workerを通じてDiscord APIを利用する。 [Worker連携仕様](be1-worker-handoff.md)
 
 開発用GASの「プロジェクトの設定 → スクリプト プロパティ」に以下を設定する。
 
@@ -86,14 +86,15 @@ GASのスクリプト プロパティは `DISCORD_WORKER_BASE_URL`、`GAS_TO_WOR
 | `DISCORD_IDEA_CHANNEL_ID` | `#これやりたい！` のチャンネルID |
 | `SPREADSHEET_ID` | `Settings` と `Ideas` が入った開発用スプレッドシートのID |
 
-シートの列は [データベース仕様](database.md) に沿って用意する。`Settings` に `guild_id` と `guide_message_id` を書式なしテキストで設定する。`last_idea_message_id` が空欄または未登録なら、ガイドより後の投稿を対象とする。
+シートの列は [データベース仕様](database.md) に沿って用意する。`Settings` に `guild_id`、`guide_message_id`、`officer_channel_id`、`officer_role_id` を書式なしテキストで設定する。`last_idea_message_id` が空欄または未登録なら、ガイドより後の投稿を対象とする。
 
 Botには [チャンネルごとの権限](discord-permissions.md) を付ける。投稿内容を案内に引き継ぐには Message Content Intent を有効にする。
 
 1. 開発用サーバーで「ラズパイ体験会」などの通常投稿を1件送り、`checkIdeaPosts` を実行する。
 2. `Ideas` に元投稿IDと発案者IDが登録され、`thread_id` と `initial_notice_id` が記録されることを確認する。
 3. 元投稿から公開スレッドが作られ、スレッドに発案者と `@here` への案内が1件届くことを確認する。
-4. 再実行して、スレッド、初回案内、親チャンネルのボタン付き返信が増えないことを確認する。
+4. 役員専用チャンネルに確認投稿とスレッドが作られ、会場判断ボタン2個が表示され、Ideas に `officer_message_id` と `officer_thread_id` が保存されることを確認する。
+5. 再実行して、一般・役員スレッドと各案内、ボタン付き返信が増えないことを確認する。
 
 処理に失敗した場合は取得位置を進めない。再実行時は保存済みのIDとDiscord上の投稿を確認して続ける。取得位置より前の投稿は処理対象から外す。
 

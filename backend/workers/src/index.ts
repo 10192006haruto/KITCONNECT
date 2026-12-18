@@ -155,8 +155,8 @@ export default {
 
     if (action) {
       const testMode = env.INTERACTIONS_TEST_MODE === "true";
-      const interestEnabled = env.INTERACTIONS_TEST_MODE === "false" && action.action === "interest";
-      if (!testMode && !interestEnabled) {
+      const normalMode = env.INTERACTIONS_TEST_MODE === "false";
+      if (!testMode && !normalMode) {
         return Response.json({
           type: 4,
           data: {
@@ -210,7 +210,11 @@ export default {
           try {
             const result = await sendGasAction(env, testMode ? { action: "health_check" } : action);
 
-            let content = result.message || "参加状態を確認できませんでした。時間をおいて再度お試しください。";
+            const fallback = action.action === "interest"
+              ? "参加状態を確認できませんでした。時間をおいて再度お試しください。"
+              : "会場判断の結果を確認できませんでした。時間をおいて再度お試しください。";
+
+            let content = result.message || fallback;
             if (testMode) {
               content = result.success
                 ? "✅ 接続テスト成功！操作データをGASで受信しました。"

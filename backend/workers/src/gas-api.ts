@@ -151,18 +151,30 @@ export async function sendGasAction(
       message?: string;
     };
 
+    const isVenueAction =
+      data.action === "venue_required" ||
+      data.action === "venue_not_required";
+
     if (
-      data.action === "interest" &&
+      (data.action === "interest" || isVenueAction) &&
       typeof result.success === "boolean" &&
       typeof result.code === "string" &&
       typeof result.message === "string" &&
       result.message.length > 0 &&
       result.message.length <= 2000 &&
-      (!result.success || result.code === "OK")
+      (
+        !result.success ||
+        result.code === "OK" ||
+        (isVenueAction && result.code === "ALREADY_DECIDED")
+      )
     ) {
       return { success: result.success, code: result.code, message: result.message };
     }
-    if (result.success !== true || result.code !== "OK") {
+    if (
+      isVenueAction ||
+      result.success !== true ||
+      result.code !== "OK"
+    ) {
       return {
         success: false,
         code: "GAS_REJECTED",

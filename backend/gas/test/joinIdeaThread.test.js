@@ -93,7 +93,7 @@ test("rejects incorrect signatures, expired requests and unsupported actions bef
   const { receive, calls } = createHarness([]);
   assert.equal(receive({}, "wrong-secret").code, "INVALID_SIGNATURE");
   assert.equal(receive({}, "receive-secret", Date.now() - 300001).code, "EXPIRED_REQUEST");
-  assert.equal(receive({ action: "venue_required" }).code, "UNSUPPORTED_ACTION");
+  assert.equal(receive({ action: "unknown_action" }).code, "UNSUPPORTED_ACTION");
   assert.equal(receive({ user_id: 1 }).code, "INVALID_ID");
   assert.equal(calls.length, 0);
 });

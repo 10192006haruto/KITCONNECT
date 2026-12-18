@@ -17,7 +17,7 @@ function checkIdeaPosts() {
   try {
     const spreadsheet = SpreadsheetApp.openById(spreadsheetId);
     const settings = openIdeaCheckSettings(spreadsheet);
-    const { guideId, checkpoint, guildId } = readIdeaCheckSettings(settings);
+    const { guideId, checkpoint, guildId, officerChannelId, officerRoleId } = readIdeaCheckSettings(settings);
     const afterMessageId = checkpoint?.id || guideId;
 
     const messages = fetchNewIdeaCheckMessages(
@@ -31,12 +31,38 @@ function checkIdeaPosts() {
     let saved = [];
 
     if (candidates.length > 0) {
+      const officerChannel = readIdeaCheckId(
+        officerChannelId,
+        "Settings の officer_channel_id",
+      );
+      readIdeaCheckId(
+        officerRoleId,
+        "Settings の officer_role_id",
+      );
+
+      if (officerChannel === channelId) {
+        throw new Error("役員用チャンネルとアイデア投稿チャンネルは分離してください。");
+      }
+
+      const officerChannelData = fetchIdeaCheckData(
+        `/channels/${officerChannel}`,
+        worker,
+      );
+
+      if (
+        officerChannelData.id !== officerChannel ||
+        officerChannelData.guild_id !== guildId ||
+        officerChannelData.type !== 0
+      ) {
+        throw new Error("役員用チャンネルの設定が正しくありません。");
+      }
       const ideas = openIdeaCheckIdeas(spreadsheet);
       saved = appendIdeaCheckPosts(ideas, candidates);
-      // Advance the checkpoint only after saving the thread and initial notice.
+      // Advance the checkpoint only after all discussion setup succeeds.
       prepareIdeaCheckDiscussions(ideas, candidates, {
         guildId,
         channelId,
+        officerChannelId: officerChannel,
         worker,
       });
     }

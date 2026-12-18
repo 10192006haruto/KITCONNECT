@@ -53,6 +53,14 @@ function prepareIdeaCheckDiscussions(ideas, candidates, settings) {
         announcement.id,
       );
     }
+
+    prepareOfficerDiscussion(
+      ideas,
+      idea,
+      record,
+      threadId,
+      discord,
+    );
   }
 }
 
