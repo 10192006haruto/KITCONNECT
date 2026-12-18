@@ -75,7 +75,7 @@ GASのスクリプト プロパティは `DISCORD_WORKER_BASE_URL`、`GAS_TO_WOR
 
 ### アイデア投稿の登録・スレッド作成・初回案内を確認する
 
-実行する関数は `checkIdeaPosts`。GASエディタへ手動で反映する場合は、`checkIdeaPosts.js`、`ideaPostStore.js`、`ideaPostDiscord.js`、`ideaPostDiscussion.js`、`officerDiscussion.js`、`venueDecision.js`、`interactionReceiver.js`、`discordWorker.js` を同じGASプロジェクトに入れる。GASは開発用Workerを通じてDiscord APIを利用する。 [Worker連携仕様](be1-worker-handoff.md)
+実行する関数は `checkIdeaPosts`。GASエディタへ手動で反映する場合は、`checkIdeaPosts.js`、`ideaPostStore.js`、`ideaPostDiscord.js`、`ideaPostDiscussion.js`、`officerDiscussion.js`、`venueDecision.js`、`interactionReceiver.js`、`joinIdeaThread.js`、`discordWorker.js` を同じGASプロジェクトに入れる。GASは開発用Workerを通じてDiscord APIを利用する。 [Worker連携仕様](be1-worker-handoff.md)
 
 開発用GASの「プロジェクトの設定 → スクリプト プロパティ」に以下を設定する。
 
