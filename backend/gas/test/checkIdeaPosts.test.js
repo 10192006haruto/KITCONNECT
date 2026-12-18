@@ -7,6 +7,10 @@ const sid = (n) => String(1580000000000000000n + BigInt(n));
 const [guildId, ideaChannel, botId, userId, guide, ideaId, otherId, replyId, noticeId, manualCheckpointId] =
   Array.from({ length: 10 }, (_, i) => sid(i));
 const announcementId = sid(11);
+const officerChannel = sid(40);
+const officerRole = sid(41);
+const officerMessageId = sid(20);
+const officerButtonId = sid(21);
 const sourceDirectory = path.join(__dirname, "../src");
 const sources = fs.readdirSync(sourceDirectory)
   .filter((file) => file.endsWith(".js"))
@@ -25,12 +29,15 @@ function harness({
   reorderOnThreadCreation = false,
   editSettingsOnThreadCreation = () => {},
   storedIdeaId = "",
+  officerButtonError = false,
 } = {}) {
   const settings = [
     ["key", "value"], ["guild_id", guildId],
     ["guide_message_id", guide], ["last_idea_message_id", ""],
+    ["officer_channel_id", officerChannel],
+    ["officer_role_id", officerRole],
   ];
-  const ideas = [["idea_id", "author_id", "status", "created_at", "thread_id", "initial_notice_id", "announcement_message_id"]];
+  const ideas = [["idea_id", "author_id", "status", "created_at", "thread_id", "initial_notice_id", "announcement_message_id", "officer_message_id", "officer_thread_id"]];
   if (storedIdeaId) {
     ideas.push(Array(ideas[0].length).fill(""));
     ideas.push([storedIdeaId, userId, "OPEN", "2026-12-17T12:00:00.000Z", "", "", ""]);
@@ -47,8 +54,12 @@ function harness({
       message(ideaId), message(guide),
     ]],
     [ideaId, []],
+    [officerChannel, []],
+    [officerMessageId, []],
   ]);
   const postCounts = { thread: 0, notice: 0, announcement: 0 };
+  const officerCounts = { message: 0, thread: 0, buttons: 0 };
+  let madeOfficerThread = false;
   let madeThread = false;
   let lockReleases = 0;
   let ideaSheetReads = 0;
@@ -130,9 +141,43 @@ function harness({
       const { method, path, payload } = JSON.parse(options.payload);
       const pathname = new URL(path, url).pathname;
       if (pathname === "/users/@me") return response(200, { id: botId });
+      if (pathname === `/channels/${officerChannel}`) {
+        return response(200, {
+          id: officerChannel,
+          guild_id: guildId,
+          type: 0,
+        });
+      }
+
+      if (pathname === `/channels/${officerMessageId}`) {
+        return response(200, {
+          id: officerMessageId,
+          parent_id: officerChannel,
+          guild_id: guildId,
+          type: 11,
+        });
+      }
+
       if (pathname === `/channels/${ideaId}`) {
         return response(200, { id: ideaId, parent_id: threadParentId });
       }
+      if (
+        method === "POST" &&
+        pathname === `/channels/${officerChannel}/messages/${officerMessageId}/threads`
+      ) {
+        if (madeOfficerThread) {
+          return response(400, { code: 160004 });
+        }
+
+        madeOfficerThread = true;
+        officerCounts.thread++;
+
+        return response(201, {
+          id: officerMessageId,
+          parent_id: officerChannel,
+        });
+      }
+
       if (method === "POST" && pathname.endsWith("/threads")) {
         assert.equal(pathname, `/channels/${ideaChannel}/messages/${ideaId}/threads`);
         assert.equal(payload.name, ideaContent.slice(0, 100).trim());
@@ -155,6 +200,50 @@ function harness({
       const messages = entries.get(channel);
       if (method === "GET") return response(200, messages);
       const body = payload;
+
+      if (channel === officerChannel) {
+        assert.equal(body.enforce_nonce, true);
+        assert.equal(body.nonce, `o${ideaId}`);
+        assert.deepEqual(body.allowed_mentions, { parse: [] });
+        assert.ok(body.content.includes("開催準備の確認"));
+        assert.ok(body.content.length <= 2000);
+
+        officerCounts.message++;
+
+        const sent = message(officerMessageId, {
+          author: { id: botId, bot: true },
+          ...body,
+        });
+
+        messages.unshift(sent);
+        return response(200, sent);
+      }
+
+      if (channel === officerMessageId) {
+        if (officerButtonError) {
+          officerButtonError = false;
+          return response(503, {});
+        }
+
+        assert.equal(body.enforce_nonce, true);
+        assert.equal(body.nonce, `v${ideaId}`);
+        assert.deepEqual(body.allowed_mentions, { parse: [] });
+
+        const buttons = body.components[0].components;
+
+        assert.equal(buttons[0].custom_id, `venue_required:${ideaId}`);
+        assert.equal(buttons[1].custom_id, `venue_not_required:${ideaId}`);
+
+        officerCounts.buttons++;
+
+        const sent = message(officerButtonId, {
+          author: { id: botId, bot: true },
+          ...body,
+        });
+
+        messages.unshift(sent);
+        return response(200, sent);
+      }
 
       if (channel === ideaChannel) {
         assert.equal(pathname, `/channels/${ideaChannel}/messages`);
@@ -210,6 +299,7 @@ function harness({
     settings,
     checkpoint: () => settings.find(([key]) => key === "last_idea_message_id")[1],
     postCounts,
+    officerCounts,
     lockReleases: () => lockReleases,
     ideaSheetReads: () => ideaSheetReads,
   };
@@ -218,7 +308,7 @@ function harness({
 test("creates one thread and initial notice for a title-only idea across repeated runs", () => {
   const h = harness({ ideaContent: "ラズパイ体験会" });
   assert.equal(h.run().length, 1);
-  assert.deepEqual(h.ideas[1], [ideaId, userId, "OPEN", "2026-12-17T12:00:00.000Z", ideaId, noticeId, announcementId]);
+  assert.deepEqual(h.ideas[1].slice(0, 7), [ideaId, userId, "OPEN", "2026-12-17T12:00:00.000Z", ideaId, noticeId, announcementId]);
   assert.equal(h.entries.get(ideaId)[0].content.includes("ラズパイ体験会"), true);
   assert.equal(h.checkpoint(), replyId);
   assert.equal(h.run().length, 0);
@@ -233,7 +323,7 @@ test("preserves legacy announcement values while completing the initial notice",
   h.ideas[2][6] = legacyAnnouncementId;
 
   assert.equal(h.run().length, 0);
-  assert.deepEqual(h.ideas[2].slice(4), [ideaId, noticeId, legacyAnnouncementId]);
+  assert.deepEqual(h.ideas[2].slice(4, 7), [ideaId, noticeId, legacyAnnouncementId]);
   assert.equal(h.checkpoint(), replyId);
   assert.deepEqual(h.postCounts, { thread: 1, notice: 1, announcement: 0 });
 });
@@ -251,9 +341,9 @@ test("finds the idea row again after a sheet reorder during the Discord request"
   const h = harness({ reorderOnThreadCreation: true });
   assert.equal(h.run().length, 1);
   assert.equal(h.ideas[1][0], otherId);
-  assert.deepEqual(h.ideas[1].slice(4), ["", "", ""]);
+  assert.deepEqual(h.ideas[1].slice(4, 7), ["", "", ""]);
   assert.equal(h.ideas[2][0], ideaId);
-  assert.deepEqual(h.ideas[2].slice(4), [ideaId, noticeId, announcementId]);
+  assert.deepEqual(h.ideas[2].slice(4, 7), [ideaId, noticeId, announcementId]);
 });
 
 test("writes the checkpoint to its key after the Settings rows are reordered", () => {
@@ -284,7 +374,7 @@ test("reuses an idea ID with surrounding whitespace even if its sheet row moves"
   assert.equal(h.run().length, 0);
   assert.equal(h.ideas.length, 4);
   const savedIdea = h.ideas.find(([id]) => id === storedIdeaId);
-  assert.deepEqual(savedIdea.slice(4), [ideaId, noticeId, announcementId]);
+  assert.deepEqual(savedIdea.slice(4, 7), [ideaId, noticeId, announcementId]);
   assert.equal(h.checkpoint(), replyId);
 });
 
@@ -306,13 +396,13 @@ test("retries a failed thread request without duplicating the Ideas row", () => 
   const h = harness({ threadError: { status: 403, code: 50013 } });
   assert.throws(h.run, /HTTP 403 \(code 50013, cf-ray test-ray\)/);
   assert.equal(h.ideas.length, 2);
-  assert.deepEqual(h.ideas[1].slice(4), ["", "", ""]);
+  assert.deepEqual(h.ideas[1].slice(4, 7), ["", "", ""]);
   assert.equal(h.checkpoint(), "");
   assert.deepEqual(h.postCounts, { thread: 0, notice: 0, announcement: 0 });
 
   assert.equal(h.run().length, 0);
   assert.equal(h.ideas.length, 2);
-  assert.deepEqual(h.ideas[1].slice(4), [ideaId, noticeId, announcementId]);
+  assert.deepEqual(h.ideas[1].slice(4, 7), [ideaId, noticeId, announcementId]);
   assert.equal(h.checkpoint(), replyId);
   assert.deepEqual(h.postCounts, { thread: 1, notice: 1, announcement: 1 });
 });
@@ -321,7 +411,7 @@ test("does not reuse an existing thread from another parent channel", () => {
   const h = harness({ failColumn: "thread_id", threadParentId: otherId });
   assert.throws(h.run, /simulated sheet write failure/);
   assert.throws(h.run, /親チャンネルが一致しません/);
-  assert.deepEqual(h.ideas[1].slice(4), ["", "", ""]);
+  assert.deepEqual(h.ideas[1].slice(4, 7), ["", "", ""]);
   assert.equal(h.checkpoint(), "");
   assert.deepEqual(h.postCounts, { thread: 1, notice: 0, announcement: 0 });
 });
@@ -345,7 +435,7 @@ test("does not advance the checkpoint when the Worker rejects GAS authentication
 test("records ideas through the deployed read route and leaves them eligible for discussion setup", () => {
   const h = harness();
   assert.equal(h.record().length, 1);
-  assert.deepEqual(h.ideas[1], [ideaId, userId, "OPEN", "2026-12-17T12:00:00.000Z", "", "", ""]);
+  assert.deepEqual(h.ideas[1].slice(0, 7), [ideaId, userId, "OPEN", "2026-12-17T12:00:00.000Z", "", "", ""]);
   assert.equal(h.record().length, 0);
   assert.equal(h.checkpoint(), "");
   assert.deepEqual(h.postCounts, { thread: 0, notice: 0, announcement: 0 });
@@ -432,4 +522,91 @@ test("preserves checkpoint when Worker is unavailable", () => {
   assert.equal(h.checkpoint(), "");
   assert.equal(h.ideas.length, 1);
   assert.equal(h.lockReleases(), 1);
+});
+
+test("creates exactly one officer message, thread and button post", () => {
+  const h = harness();
+
+  assert.equal(h.run().length, 1);
+
+  assert.deepEqual(
+    h.ideas[1].slice(7, 9),
+    [officerMessageId, officerMessageId],
+  );
+
+  assert.deepEqual(h.officerCounts, {
+    message: 1,
+    thread: 1,
+    buttons: 1,
+  });
+
+  assert.equal(h.entries.get(officerMessageId)[0].components.length, 1);
+
+  assert.equal(h.run().length, 0);
+
+  assert.deepEqual(h.officerCounts, {
+    message: 1,
+    thread: 1,
+    buttons: 1,
+  });
+});
+
+for (const column of ["officer_message_id", "officer_thread_id"]) {
+  test(`recovers from a failed write of ${column}`, () => {
+    const h = harness({ failColumn: column });
+
+    assert.throws(h.run, /simulated sheet write failure/);
+    assert.equal(h.checkpoint(), "");
+
+    assert.equal(h.run().length, 0);
+
+    assert.deepEqual(h.officerCounts, {
+      message: 1,
+      thread: 1,
+      buttons: 1,
+    });
+
+    assert.deepEqual(
+      h.ideas[1].slice(7, 9),
+      [officerMessageId, officerMessageId],
+    );
+  });
+}
+
+test("recovers after an officer button posting failure", () => {
+  const h = harness({ officerButtonError: true });
+
+  assert.throws(h.run, /HTTP 503/);
+  assert.equal(h.checkpoint(), "");
+
+  assert.deepEqual(h.officerCounts, {
+    message: 1,
+    thread: 1,
+    buttons: 0,
+  });
+
+  assert.equal(h.run().length, 0);
+
+  assert.deepEqual(h.officerCounts, {
+    message: 1,
+    thread: 1,
+    buttons: 1,
+  });
+});
+
+test("rejects missing officer role configuration", () => {
+  const h = harness();
+
+  h.settings.find(([key]) => key === "officer_role_id")[1] = "";
+
+  assert.throws(h.run, /officer_role_id/);
+  assert.equal(h.checkpoint(), "");
+
+  assert.deepEqual(h.officerCounts, {
+    message: 0,
+    thread: 0,
+    buttons: 0,
+  });
+
+  assert.equal(h.ideas.length, 1);
 });

@@ -21,6 +21,8 @@ function openIdeaCheckIdeas(spreadsheet) {
     "thread_id",
     "initial_notice_id",
     "announcement_message_id",
+    "officer_message_id",
+    "officer_thread_id",
   ]);
 }
 
@@ -59,6 +61,8 @@ function readIdeaCheckSettings({ sheet, columns }) {
   const settings = new Map();
   const settingKeys = [
     "guild_id",
+    "officer_channel_id",
+    "officer_role_id",
     "guide_message_id",
     "last_idea_message_id",
   ];
@@ -92,6 +96,8 @@ function readIdeaCheckSettings({ sheet, columns }) {
     guideId,
     checkpoint,
     guildId: settingId("guild_id"),
+    officerChannelId: settings.get("officer_channel_id")?.value,
+    officerRoleId: settings.get("officer_role_id")?.value,
   };
 }
 
@@ -185,6 +191,8 @@ function getIdeaCheckRecords({ sheet, columns }) {
       threadId: row[columns.thread_id],
       initialNoticeId: row[columns.initial_notice_id],
       announcementMessageId: row[columns.announcement_message_id],
+      officerMessageId: row[columns.officer_message_id],
+      officerThreadId: row[columns.officer_thread_id],
     });
   });
   return records;

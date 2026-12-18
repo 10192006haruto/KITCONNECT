@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   checkGasApi,
+  sendGasAction,
   signGasPayload,
 } from "../src/gas-api";
 
@@ -132,6 +133,96 @@ describe("GAS API", () => {
     expect(await checkGasApi(env)).toEqual({
       success: false,
       code: "GAS_CONNECTION_ERROR",
+    });
+  });
+});
+
+
+describe("Venue decision GAS API", () => {
+  const payload = {
+    action: "venue_required" as const,
+    idea_id: "1234567890123456789",
+    user_id: "2234567890123456789",
+    guild_id: "3234567890123456789",
+    interaction_id: "4234567890123456789",
+  };
+
+  it.each([
+    {
+      success: true,
+      code: "OK",
+      message: "会場判断を記録しました。",
+    },
+    {
+      success: true,
+      code: "ALREADY_DECIDED",
+      message: "すでに判断済みです。",
+    },
+    {
+      success: false,
+      code: "FORBIDDEN",
+      message: "役員のみ操作できます。",
+    },
+    {
+      success: false,
+      code: "VENUE_DECISION_FAILED",
+      message: "会場判断に失敗しました。",
+    },
+  ])("会場判断の結果を維持する：$code", async (result) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      Response.json(result),
+    ));
+
+    expect(await sendGasAction(env, payload)).toEqual(result);
+  });
+
+  it.each([
+    { success: true, code: "UNKNOWN", message: "unknown" },
+    { success: true, code: "OK" },
+    { success: true, code: "OK", message: "" },
+    { success: true, code: "OK", message: "a".repeat(2001) },
+    { success: "true", code: "OK", message: "invalid" },
+    { success: false, code: "FORBIDDEN" },
+  ])("不正な会場判断レスポンスを拒否する：%j", async (result) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      Response.json(result),
+    ));
+
+    expect(await sendGasAction(env, payload)).toEqual({
+      success: false,
+      code: "GAS_REJECTED",
+    });
+  });
+
+  it("議論参加ではALREADY_DECIDEDを成功として扱わない", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      Response.json({
+        success: true,
+        code: "ALREADY_DECIDED",
+        message: "already decided",
+      }),
+    ));
+
+    expect(await sendGasAction(env, {
+      ...payload,
+      action: "interest",
+    })).toEqual({
+      success: false,
+      code: "GAS_REJECTED",
+    });
+  });
+
+  it("接続確認ではALREADY_DECIDEDを成功として扱わない", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      Response.json({
+        success: true,
+        code: "ALREADY_DECIDED",
+      }),
+    ));
+
+    expect(await checkGasApi(env)).toEqual({
+      success: false,
+      code: "GAS_REJECTED",
     });
   });
 });

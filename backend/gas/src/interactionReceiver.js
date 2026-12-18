@@ -72,7 +72,20 @@ function doPost(e) {
     }
 
     if (data.action !== "interest") {
-      return receiverResponse(false, "UNSUPPORTED_ACTION");
+      const result = recordVenueDecision_({
+        action: data.action,
+        ideaId: data.idea_id,
+        userId: data.user_id,
+        guildId: data.guild_id,
+      });
+
+      return receiverResponse(result.ok, result.code, {
+        message: result.message,
+        idea_id: result.idea_id,
+        venue_required: result.venue_required,
+        venue_decided_by: result.venue_decided_by,
+        venue_decided_at: result.venue_decided_at,
+      });
     }
 
     // Discordのメンバー追加は再実行しても同じ参加状態になる。

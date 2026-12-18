@@ -235,16 +235,126 @@ describe("Button Interactions", () => {
     expect(notification.content).toContain("接続テスト成功");
   });
 
-  it("通常モードでは未実装の会場判断を転送しない", async () => {
+  it.each([
+    {
+      action: "venue_required",
+      result: {
+        success: true,
+        code: "OK",
+        message: "会場を借りると記録しました。",
+      },
+    },
+    {
+      action: "venue_not_required",
+      result: {
+        success: true,
+        code: "OK",
+        message: "会場を借りないと記録しました。",
+      },
+    },
+    {
+      action: "venue_required",
+      result: {
+        success: true,
+        code: "ALREADY_DECIDED",
+        message: "会場判断はすでに記録されています。",
+      },
+    },
+    {
+      action: "venue_required",
+      result: {
+        success: false,
+        code: "FORBIDDEN",
+        message: "役員のみ操作できます。",
+      },
+    },
+    {
+      action: "venue_not_required",
+      result: {
+        success: false,
+        code: "VENUE_DECISION_FAILED",
+        message: "会場判断を記録できませんでした。",
+      },
+    },
+  ])("通常モードで会場判断を処理する：$action / $result.code", async ({ action, result }) => {
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce(Response.json(result))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    vi.stubGlobal("fetch", mockFetch);
+
+    const { request, testEnv } = await createButtonRequest(action);
+    testEnv.INTERACTIONS_TEST_MODE = "false";
+
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(request, testEnv, ctx);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      type: 5,
+      data: { flags: 64 },
+    });
+
+    await waitOnExecutionContext(ctx);
+
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+
+    const sentBody = JSON.parse(mockFetch.mock.calls[0][1].body);
+
+    expect(JSON.parse(sentBody.payload)).toEqual({
+      action,
+      idea_id: ideaId,
+      user_id: userId,
+      guild_id: guildId,
+      interaction_id: interactionId,
+    });
+
+    expect(sentBody.signature).toMatch(/^[0-9a-f]{64}$/);
+
+    const expectedSignature = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode("test-secret"),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+
+    expect(sentBody.signature).toBe(bytesToHex(
+      await crypto.subtle.sign(
+        "HMAC",
+        expectedSignature,
+        new TextEncoder().encode(
+          `${sentBody.timestamp}.${sentBody.payload}`,
+        ),
+      ),
+    ));
+
+    expect(mockFetch.mock.calls[1][0]).toBe(
+      `https://discord.com/api/v10/webhooks/${applicationId}/test-token/messages/@original`,
+    );
+
+    expect(mockFetch.mock.calls[1][1].method).toBe("PATCH");
+
+    expect(JSON.parse(mockFetch.mock.calls[1][1].body)).toEqual({
+      content: result.message,
+      allowed_mentions: { parse: [] },
+    });
+  });
+
+  it("動作モードが未設定の場合は会場判断を転送しない", async () => {
     const mockFetch = vi.fn();
     vi.stubGlobal("fetch", mockFetch);
 
     const { request, testEnv } = await createButtonRequest("venue_required");
-    testEnv.INTERACTIONS_TEST_MODE = "false";
+
+    const disabledEnv = {
+      ...testEnv,
+      INTERACTIONS_TEST_MODE: undefined,
+    };
 
     const response = await worker.fetch(
       request,
-      testEnv,
+      disabledEnv,
       createExecutionContext(),
     );
 
@@ -254,6 +364,31 @@ describe("Button Interactions", () => {
     });
 
     expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("会場判断の通信障害時に専用メッセージを通知する", async () => {
+    const mockFetch = vi.fn()
+      .mockRejectedValueOnce(new Error("Network error"))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    vi.stubGlobal("fetch", mockFetch);
+
+    const { request, testEnv } = await createButtonRequest("venue_required");
+    testEnv.INTERACTIONS_TEST_MODE = "false";
+
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(request, testEnv, ctx);
+
+    expect(await response.json()).toEqual({
+      type: 5,
+      data: { flags: 64 },
+    });
+
+    await waitOnExecutionContext(ctx);
+
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(mockFetch.mock.calls[1][1].body).content)
+      .toContain("会場判断の結果を確認できませんでした");
   });
 
   it.each([
