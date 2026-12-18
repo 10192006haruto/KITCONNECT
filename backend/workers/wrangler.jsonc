@@ -7,6 +7,9 @@
 	"name": "kitconnect-dev",
 	"main": "src/index.ts",
 	"compatibility_date": "2026-12-10",
+	"secrets": {
+		"required": ["DISCORD_BOT_TOKEN", "WORKER_GAS_SHARED_SECRET"]
+	},
 	"observability": {
 		"enabled": true
 	},

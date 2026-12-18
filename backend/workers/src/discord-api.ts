@@ -3,6 +3,7 @@ interface DiscordApiEnv {
   DISCORD_BOT_TOKEN?: string;
   DISCORD_IDEA_CHANNEL_ID?: string;
   GAS_TO_WORKER_SECRET?: string;
+  WORKER_GAS_SHARED_SECRET?: string;
 }
 
 export async function checkDiscordApi(
@@ -17,7 +18,7 @@ export async function checkDiscordApi(
     });
   }
 
-  const secret = env.GAS_TO_WORKER_SECRET;
+  const secret = env.GAS_TO_WORKER_SECRET || env.WORKER_GAS_SHARED_SECRET;
   const token = env.DISCORD_BOT_TOKEN;
   const channelId = env.DISCORD_IDEA_CHANNEL_ID;
 

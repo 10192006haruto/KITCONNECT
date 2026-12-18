@@ -71,6 +71,14 @@ function postIdeaCheckInitialNotice(idea, threadId, title, discord) {
         after,
       ),
       allowed_mentions: { parse: ["everyone"], users: [idea.author.id] },
+      components: [
+        {
+          type: 1,
+          components: [
+            { type: 2, style: 1, label: "気になる", custom_id: `interest:${idea.id}` },
+          ],
+        },
+      ],
     },
     (message) =>
       message.content?.startsWith(heading) &&

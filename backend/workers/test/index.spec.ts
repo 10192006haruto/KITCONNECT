@@ -30,7 +30,7 @@ async function createSignedRequest(
   ) as CryptoKeyPair;
 
   const publicKey = bytesToHex(
-    await crypto.subtle.exportKey("raw", keys.publicKey),
+    await crypto.subtle.exportKey("raw", keys.publicKey) as ArrayBuffer,
   );
 
 
@@ -241,11 +241,11 @@ describe("Button Interactions", () => {
     expect(notification.content).toContain("接続テスト成功");
   });
 
-  it("テストモード無効時は転送しない", async () => {
+  it("通常モードでは未実装の会場判断を転送しない", async () => {
     const mockFetch = vi.fn();
     vi.stubGlobal("fetch", mockFetch);
 
-    const { request, testEnv } = await createButtonRequest();
+    const { request, testEnv } = await createButtonRequest("venue_required");
     testEnv.INTERACTIONS_TEST_MODE = "false";
 
     const response = await worker.fetch(
@@ -260,6 +260,23 @@ describe("Button Interactions", () => {
     });
 
     expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { success: true, code: "OK", message: "議論用スレッドはこちらです。\nhttps://discord.com/channels/123/456" },
+    { success: false, code: "THREAD_NOT_FOUND", message: "議論用スレッドが見つかりませんでした。" },
+  ])("通常モードでGASの結果を本人に通知する：$code", async (result) => {
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce(Response.json(result))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", mockFetch);
+    const { request, testEnv } = await createButtonRequest();
+    testEnv.INTERACTIONS_TEST_MODE = "false";
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(request, testEnv, ctx);
+    expect(await response.json()).toEqual({ type: 5, data: { flags: 64 } });
+    await waitOnExecutionContext(ctx);
+    expect(JSON.parse(mockFetch.mock.calls[1][1].body).content).toBe(result.message);
   });
 
   it("対象外のサーバーを拒否する", async () => {

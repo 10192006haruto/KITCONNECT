@@ -157,7 +157,7 @@ function harness({
       assert.deepEqual(body.allowed_mentions, { parse: ["everyone"], users: [userId] });
       assert.match(body.content, new RegExp(`@here <@${userId}>`));
       assert.doesNotMatch(body.content, /@everyone/);
-      assert.equal(body.components, undefined);
+      assert.equal(body.components[0].components[0].custom_id, `interest:${ideaId}`);
       postCounts.notice++;
       const sent = message(noticeId, {
         author: { id: botId, bot: true },

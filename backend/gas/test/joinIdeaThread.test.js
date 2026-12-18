@@ -3,19 +3,21 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const crypto = require("node:crypto");
 
-const sources = ["discordWorker.js", "joinIdeaThread.js"].map((file) =>
+const sources = ["discordWorker.js", "joinIdeaThread.js", "interactionReceiver.js"].map((file) =>
   [file, fs.readFileSync(path.join(__dirname, "../src", file), "utf8")],
 );
 const [guildId, ideaId, userId, threadId, otherIdeaId, otherThreadId] = Array.from(
   { length: 6 },
   (_, index) => `10000000000000000${index}`,
 );
-function createHarness(responses) {
+function createHarness(responses, padStoredIds = false) {
   const properties = {
     DISCORD_WORKER_URL: "https://worker.example",
     WORKER_GAS_SHARED_SECRET: "test-shared-secret",
     SPREADSHEET_ID: "test-spreadsheet",
+    INTERNAL_SHARED_SECRET: "receive-secret",
   };
   const sheets = {
     Settings: [
@@ -29,6 +31,10 @@ function createHarness(responses) {
     ],
   };
   const calls = [];
+  if (padStoredIds) {
+    sheets.Settings[1][1] = ` ${guildId} `;
+    sheets.Ideas[1] = [` ${ideaId} `, ` ${threadId} `];
+  }
   const errors = [];
   const context = vm.createContext({
     PropertiesService: {
@@ -57,6 +63,8 @@ function createHarness(responses) {
       },
     },
     console: { error: (message) => errors.push(message) },
+    Utilities: { Charset: { UTF_8: "utf8" }, computeHmacSha256Signature: (message, secret) => [...crypto.createHmac("sha256", secret).update(message).digest()] },
+    ContentService: { MimeType: { JSON: "json" }, createTextOutput: (value) => ({ setMimeType: () => JSON.parse(value) }) },
   });
   for (const [filename, source] of sources) {
     vm.runInContext(source, context, { filename });
@@ -65,8 +73,30 @@ function createHarness(responses) {
     join: (overrides) => context.joinIdeaThread_({ ideaId, userId, guildId, ...overrides }),
     calls,
     errors,
+    receive(overrides = {}, secret = properties.INTERNAL_SHARED_SECRET, timestamp = Date.now()) {
+      const payload = JSON.stringify({ action: "interest", idea_id: ideaId, user_id: userId, guild_id: guildId, interaction_id: otherIdeaId, ...overrides });
+      const signature = crypto.createHmac("sha256", secret).update(`${timestamp}.${payload}`).digest("hex");
+      return context.doPost({ postData: { contents: JSON.stringify({ timestamp, payload, signature }) } });
+    },
   };
 }
+
+test("accepts a signed button payload and returns its thread link", () => {
+  const { receive, calls } = createHarness([[200], [204]]);
+  const result = receive();
+  assert.equal(result.success, true);
+  assert.equal(result.thread_url, `https://discord.com/channels/${guildId}/${threadId}`);
+  assert.equal(calls.length, 2);
+});
+
+test("rejects incorrect signatures, expired requests and unsupported actions before joining", () => {
+  const { receive, calls } = createHarness([]);
+  assert.equal(receive({}, "wrong-secret").code, "INVALID_SIGNATURE");
+  assert.equal(receive({}, "receive-secret", Date.now() - 300001).code, "EXPIRED_REQUEST");
+  assert.equal(receive({ action: "venue_required" }).code, "UNSUPPORTED_ACTION");
+  assert.equal(receive({ user_id: 1 }).code, "INVALID_ID");
+  assert.equal(calls.length, 0);
+});
 
 test("joins the idea's thread and returns the existing link on repeat", () => {
   const { join, calls } = createHarness([[200], [204], [200], [204]]);
@@ -86,6 +116,12 @@ test("joins the thread associated with the selected idea", () => {
   const result = join({ ideaId: otherIdeaId });
   assert.equal(result.threadUrl, `https://discord.com/channels/${guildId}/${otherThreadId}`);
   assert.equal(calls[1][1], `/channels/${otherThreadId}/thread-members/${userId}`);
+});
+
+test("normalizes Discord IDs stored with surrounding whitespace", () => {
+  const { join, calls } = createHarness([[200], [204]], true);
+  assert.equal(join().threadUrl, `https://discord.com/channels/${guildId}/${threadId}`);
+  assert.equal(calls[1][1], `/channels/${threadId}/thread-members/${userId}`);
 });
 
 test("rejects invalid IDs and another server without calling Discord", () => {

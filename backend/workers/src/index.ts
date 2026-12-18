@@ -1,13 +1,15 @@
 import { checkDiscordApi } from "./discord-api";
+import { handleDiscordRequest } from "./discord-proxy";
 import { sendGasAction } from "./gas-api";
 import { parseIdeaInteraction } from "./interaction";
 import { updateInteractionResponse } from "./interaction-response";
 
-interface WorkerEnv extends Env {
+interface WorkerEnv {
   DISCORD_PUBLIC_KEY: string;
   DISCORD_BOT_TOKEN?: string;
   DISCORD_IDEA_CHANNEL_ID?: string;
   GAS_TO_WORKER_SECRET?: string;
+  WORKER_GAS_SHARED_SECRET?: string;
   GAS_WEB_APP_URL?: string;
   INTERNAL_SHARED_SECRET?: string;
   DISCORD_GUILD_ID?: string;
@@ -66,6 +68,10 @@ async function verifyDiscordSignature(
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
+
+    if (url.pathname === "/internal/discord") {
+      return handleDiscordRequest(request, env);
+    }
 
     if (url.pathname === "/internal/discord/idea-messages") {
       return checkDiscordApi(request, env, "messages");
@@ -148,7 +154,9 @@ export default {
     const action = parseIdeaInteraction(interaction);
 
     if (action) {
-      if (env.INTERACTIONS_TEST_MODE !== "true") {
+      const testMode = env.INTERACTIONS_TEST_MODE === "true";
+      const interestEnabled = env.INTERACTIONS_TEST_MODE === "false" && action.action === "interest";
+      if (!testMode && !interestEnabled) {
         return Response.json({
           type: 4,
           data: {
@@ -202,9 +210,12 @@ export default {
           try {
             const result = await sendGasAction(env, action);
 
-            const content = result.success
-              ? "✅ 接続テスト成功！操作データをGASで受信しました。"
-              : "❌ 接続テストに失敗しました。";
+            let content = result.message || "議論用スレッドに参加できませんでした。時間をおいて再度お試しください。";
+            if (testMode) {
+              content = result.success
+                ? "✅ 接続テスト成功！操作データをGASで受信しました。"
+                : "❌ 接続テストに失敗しました。";
+            }
 
             await updateInteractionResponse(
               applicationId,

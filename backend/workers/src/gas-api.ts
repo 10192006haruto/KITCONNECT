@@ -49,7 +49,7 @@ export async function checkGasApi(env: GasEnv) {
 export async function sendGasAction(
   env: GasEnv,
   data: GasPayload,
-): Promise<{ success: boolean; code: string }> {
+): Promise<{ success: boolean; code: string; message?: string }> {
   const url = env.GAS_WEB_APP_URL;
   const secret = env.INTERNAL_SHARED_SECRET;
 
@@ -148,8 +148,20 @@ export async function sendGasAction(
     const result = await response.json() as {
       success?: boolean;
       code?: string;
+      message?: string;
     };
 
+    if (
+      data.action === "interest" &&
+      typeof result.success === "boolean" &&
+      typeof result.code === "string" &&
+      typeof result.message === "string" &&
+      result.message.length > 0 &&
+      result.message.length <= 2000 &&
+      (!result.success || result.code === "OK")
+    ) {
+      return { success: result.success, code: result.code, message: result.message };
+    }
     if (result.success !== true || result.code !== "OK") {
       return {
         success: false,
