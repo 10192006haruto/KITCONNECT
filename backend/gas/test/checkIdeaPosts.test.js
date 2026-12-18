@@ -385,7 +385,7 @@ test("skips Ideas sheet for bot and system messages", () => {
   assert.equal(h.run().length, 0);
   assert.equal(h.ideaSheetReads(), 0);
   assert.equal(h.checkpoint(), replyId);
-  assert.deepEqual(h.postCounts, { thread: 0, notice: 0 });
+  assert.deepEqual(h.postCounts, { thread: 0, notice: 0, announcement: 0 });
 });
 
 test("reads Ideas only when a new idea exists", () => {
@@ -396,7 +396,7 @@ test("reads Ideas only when a new idea exists", () => {
 
   assert.equal(h.run().length, 0);
   assert.equal(h.ideaSheetReads(), 1);
-  assert.deepEqual(h.postCounts, { thread: 1, notice: 1 });
+  assert.deepEqual(h.postCounts, { thread: 1, notice: 1, announcement: 1 });
 });
 
 test("recovers from Discord rate limiting without duplication", () => {
@@ -410,7 +410,8 @@ test("recovers from Discord rate limiting without duplication", () => {
   assert.equal(h.lockReleases(), 1);
   assert.deepEqual(h.postCounts, {
     thread: 0,
-    notice: 0
+    notice: 0,
+    announcement: 0
   });
 
   assert.equal(h.run().length, 0);
@@ -419,7 +420,8 @@ test("recovers from Discord rate limiting without duplication", () => {
   assert.equal(h.lockReleases(), 2);
   assert.deepEqual(h.postCounts, {
     thread: 1,
-    notice: 1
+    notice: 1,
+    announcement: 1
   });
 });
 
