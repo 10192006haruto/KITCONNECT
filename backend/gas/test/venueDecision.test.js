@@ -91,6 +91,8 @@ function harness(options = {}) {
   let failColumn = options.failColumn || "";
   let publishedMessage;
   let threadCreated = false;
+  let apiFailed = false;
+  let responseLost = false;
 
   function wrap(rows) {
     function range(start, col, height = 1, width = 1) {
@@ -112,7 +114,14 @@ function harness(options = {}) {
 
           const column = rows[0][col - 1];
 
-          if (rows === ideas && column === failColumn) {
+          if (
+            rows === ideas &&
+            column === failColumn &&
+            (
+              options.failValue === undefined ||
+              values[0][0] === options.failValue
+            )
+          ) {
             failColumn = "";
             throw new Error("simulated write failure");
           }
@@ -226,6 +235,30 @@ function harness(options = {}) {
           locked,
         });
 
+        if (
+          !apiFailed &&
+          options.failApiPath === payload.path &&
+          payload.method === "POST"
+        ) {
+          apiFailed = true;
+
+          if (options.failWorkerStatus !== undefined) {
+            return {
+              getResponseCode: () => options.failWorkerStatus,
+              getContentText: () => "Service Unavailable",
+            };
+          }
+
+          return {
+            getResponseCode: () => 200,
+            getContentText: () => JSON.stringify({
+              status: options.failApiStatus ?? 503,
+              data: null,
+              code: null,
+            }),
+          };
+        }
+
         if (options.project && !payload.path.includes("/members/")) {
           let data;
           let status = 200;
@@ -250,6 +283,16 @@ function harness(options = {}) {
           } else if (payload.path === `/channels/${projectMessage}`) {
             data = { id: projectMessage, parent_id: projectChannel };
           } else { throw new Error(`Unexpected request: ${payload.path}`); }
+          if (
+            !responseLost &&
+            options.loseResponsePath === payload.path &&
+            payload.method === "POST" &&
+            status === 200
+          ) {
+            responseLost = true;
+            throw new Error("simulated lost response after success");
+          }
+
           return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ status, data, code }) };
         }
         const status = options.memberStatus ?? 200;
@@ -812,3 +855,342 @@ for (const failColumn of ["project_message_id", "project_thread_id"]) {
     assert.equal(h.calls.filter(call => call.payload.path === `/channels/${projectChannel}/messages`).length, 1);
   });
 }
+
+test("recovers after a failed project status write", () => {
+  const h = harness({
+    project: true,
+    failColumn: "status",
+    failValue: "PROJECT_CREATED",
+  });
+
+  const first = h.receive();
+
+  assert.equal(first.success, true);
+  assert.equal(h.ideas[1][2], "VENUE_DECIDED");
+
+  const decision = h.decision();
+  const ids = h.ideas[1].slice(12, 14);
+
+  assert.deepEqual(ids, [projectMessage, projectMessage]);
+  assertReleased(h, 2);
+
+  assert.equal(h.publish(), 1);
+  assert.equal(h.ideas[1][2], "PROJECT_CREATED");
+
+  assert.deepEqual(h.decision(), decision);
+  assert.deepEqual(h.ideas[1].slice(12, 14), ids);
+
+  const posts = h.calls.filter(call =>
+    call.payload.path === `/channels/${projectChannel}/messages`
+  );
+
+  const threads = h.calls.filter(call =>
+    call.payload.path ===
+      `/channels/${projectChannel}/messages/${projectMessage}/threads`
+  );
+
+  assert.equal(posts.length, 1);
+  assert.equal(threads.length, 1);
+  assertReleased(h, 3);
+});
+
+test("recovers after a failed project message API request", () => {
+  const h = harness({
+    project: true,
+    failApiPath: `/channels/${projectChannel}/messages`,
+    failApiStatus: 503,
+  });
+
+  const first = h.receive();
+
+  assert.equal(first.success, true);
+  assert.equal(h.ideas[1][2], "VENUE_DECIDED");
+  assert.equal(h.ideas[1][12] ?? "", "");
+  assert.equal(h.ideas[1][13] ?? "", "");
+
+  const decision = h.decision();
+
+  assertReleased(h, 2);
+
+  assert.equal(h.publish(), 1);
+  assert.equal(h.ideas[1][2], "PROJECT_CREATED");
+  assert.deepEqual(h.decision(), decision);
+  assert.deepEqual(
+    h.ideas[1].slice(12, 14),
+    [projectMessage, projectMessage]
+  );
+
+  const posts = h.calls.filter(call =>
+    call.payload.path === `/channels/${projectChannel}/messages`
+  );
+
+  const threads = h.calls.filter(call =>
+    call.payload.path ===
+      `/channels/${projectChannel}/messages/${projectMessage}/threads`
+  );
+
+  assert.equal(posts.length, 2);
+  assert.equal(threads.length, 1);
+  assertReleased(h, 3);
+
+  assert.equal(h.publish(), 0);
+  assertReleased(h, 4);
+});
+
+test("recovers after a failed project thread API request", () => {
+  const threadPath =
+    `/channels/${projectChannel}/messages/${projectMessage}/threads`;
+
+  const h = harness({
+    project: true,
+    failApiPath: threadPath,
+    failApiStatus: 503,
+  });
+
+  const first = h.receive();
+
+  assert.equal(first.success, true);
+  assert.equal(h.ideas[1][2], "VENUE_DECIDED");
+  assert.equal(h.ideas[1][12], projectMessage);
+  assert.equal(h.ideas[1][13] ?? "", "");
+
+  const decision = h.decision();
+
+  assertReleased(h, 2);
+
+  assert.equal(h.publish(), 1);
+  assert.equal(h.ideas[1][2], "PROJECT_CREATED");
+  assert.deepEqual(h.decision(), decision);
+  assert.deepEqual(
+    h.ideas[1].slice(12, 14),
+    [projectMessage, projectMessage]
+  );
+
+  const posts = h.calls.filter(call =>
+    call.payload.path === `/channels/${projectChannel}/messages`
+  );
+
+  const threads = h.calls.filter(call =>
+    call.payload.path === threadPath
+  );
+
+  assert.equal(posts.length, 1);
+  assert.equal(threads.length, 2);
+  assertReleased(h, 3);
+
+  assert.equal(h.publish(), 0);
+  assertReleased(h, 4);
+});
+
+for (const stage of ["message", "thread"]) {
+  test(`recovers from project rate limit at ${stage}`, () => {
+    const messagePath = `/channels/${projectChannel}/messages`;
+    const threadPath =
+      `${messagePath}/${projectMessage}/threads`;
+
+    const h = harness({
+      project: true,
+      failApiPath: stage === "message" ? messagePath : threadPath,
+      failApiStatus: 429,
+    });
+
+    const first = h.receive();
+
+    assert.equal(first.success, true);
+    assert.equal(h.ideas[1][2], "VENUE_DECIDED");
+    assert.equal(
+      h.ideas[1][12] ?? "",
+      stage === "message" ? "" : projectMessage
+    );
+    assert.equal(h.ideas[1][13] ?? "", "");
+
+    const decision = h.decision();
+
+    assertReleased(h, 2);
+
+    assert.equal(h.publish(), 1);
+    assert.equal(h.ideas[1][2], "PROJECT_CREATED");
+    assert.deepEqual(h.decision(), decision);
+    assert.deepEqual(
+      h.ideas[1].slice(12, 14),
+      [projectMessage, projectMessage]
+    );
+
+    const posts = h.calls.filter(call =>
+      call.payload.path === messagePath
+    );
+
+    const threads = h.calls.filter(call =>
+      call.payload.path === threadPath
+    );
+
+    assert.equal(posts.length, stage === "message" ? 2 : 1);
+    assert.equal(threads.length, stage === "thread" ? 2 : 1);
+
+    assertReleased(h, 3);
+    assert.equal(h.publish(), 0);
+    assertReleased(h, 4);
+  });
+}
+
+for (const stage of ["message", "thread"]) {
+  test(`recovers from Worker failure at project ${stage}`, () => {
+    const messagePath = `/channels/${projectChannel}/messages`;
+    const threadPath =
+      `${messagePath}/${projectMessage}/threads`;
+
+    const h = harness({
+      project: true,
+      failApiPath: stage === "message" ? messagePath : threadPath,
+      failWorkerStatus: 503,
+    });
+
+    const first = h.receive();
+
+    assert.equal(first.success, true);
+    assert.equal(h.ideas[1][2], "VENUE_DECIDED");
+    assert.equal(
+      h.ideas[1][12] ?? "",
+      stage === "message" ? "" : projectMessage
+    );
+    assert.equal(h.ideas[1][13] ?? "", "");
+
+    const decision = h.decision();
+
+    assertReleased(h, 2);
+
+    assert.equal(h.publish(), 1);
+    assert.equal(h.ideas[1][2], "PROJECT_CREATED");
+    assert.deepEqual(h.decision(), decision);
+    assert.deepEqual(
+      h.ideas[1].slice(12, 14),
+      [projectMessage, projectMessage]
+    );
+
+    const posts = h.calls.filter(call =>
+      call.payload.path === messagePath
+    );
+
+    const threads = h.calls.filter(call =>
+      call.payload.path === threadPath
+    );
+
+    assert.equal(posts.length, stage === "message" ? 2 : 1);
+    assert.equal(threads.length, stage === "thread" ? 2 : 1);
+
+    assertReleased(h, 3);
+    assert.equal(h.publish(), 0);
+    assertReleased(h, 4);
+  });
+}
+
+for (const stage of ["message", "thread"]) {
+  test(`recovers from lost project response at ${stage}`, () => {
+    const messagePath = `/channels/${projectChannel}/messages`;
+    const threadPath =
+      `${messagePath}/${projectMessage}/threads`;
+
+    const h = harness({
+      project: true,
+      loseResponsePath:
+        stage === "message" ? messagePath : threadPath,
+    });
+
+    const first = h.receive();
+
+    assert.equal(first.success, true);
+    assert.equal(h.ideas[1][2], "VENUE_DECIDED");
+    assert.equal(
+      h.ideas[1][12] ?? "",
+      stage === "message" ? "" : projectMessage
+    );
+    assert.equal(h.ideas[1][13] ?? "", "");
+
+    const decision = h.decision();
+    assertReleased(h, 2);
+
+    assert.equal(h.publish(), 1);
+    assert.equal(h.ideas[1][2], "PROJECT_CREATED");
+
+    assert.deepEqual(h.decision(), decision);
+    assert.deepEqual(
+      h.ideas[1].slice(12, 14),
+      [projectMessage, projectMessage]
+    );
+
+    const posts = h.calls.filter(call =>
+      call.payload.path === messagePath
+    );
+
+    const threads = h.calls.filter(call =>
+      call.payload.path === threadPath
+    );
+
+    assert.equal(posts.length, 1);
+    assert.equal(threads.length, stage === "thread" ? 2 : 1);
+
+    if (stage === "thread") {
+      assert.ok(h.calls.some(call =>
+        call.payload.method === "GET" &&
+        call.payload.path === `/channels/${projectMessage}`
+      ));
+    }
+
+    assertReleased(h, 3);
+    assert.equal(h.publish(), 0);
+    assertReleased(h, 4);
+  });
+}
+
+test("recovers publication through a repeated venue interaction", () => {
+  const messagePath = `/channels/${projectChannel}/messages`;
+  const threadPath =
+    `${messagePath}/${projectMessage}/threads`;
+
+  const h = harness({
+    project: true,
+    loseResponsePath: messagePath,
+  });
+
+  const first = h.receive();
+
+  assert.equal(first.success, true);
+  assert.equal(first.code, "OK");
+  assert.equal(h.ideas[1][2], "VENUE_DECIDED");
+  assert.match(first.message, /企画公開は未完了/);
+
+  const decision = h.decision();
+
+  assert.equal(decision[0], "TRUE");
+  assert.equal(decision[1], userId);
+  assertReleased(h, 2);
+
+  const retry = h.receive({
+    action: "venue_not_required",
+    user_id: otherId,
+    interaction_id: sid(101),
+  });
+
+  assert.equal(retry.success, true);
+  assert.equal(retry.code, "ALREADY_DECIDED");
+  assert.equal(retry.venue_required, "TRUE");
+  assert.equal(retry.venue_decided_by, userId);
+  assert.doesNotMatch(retry.message, /企画公開は未完了/);
+
+  assert.equal(h.ideas[1][2], "PROJECT_CREATED");
+  assert.deepEqual(h.decision(), decision);
+  assert.deepEqual(
+    h.ideas[1].slice(12, 14),
+    [projectMessage, projectMessage]
+  );
+
+  assert.equal(h.calls.filter(call =>
+    call.payload.path === messagePath
+  ).length, 1);
+
+  assert.equal(h.calls.filter(call =>
+    call.payload.path === threadPath
+  ).length, 1);
+
+  assertReleased(h, 4);
+});

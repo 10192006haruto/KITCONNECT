@@ -1,33 +1,57 @@
 function checkIdeaPosts() {
-  const properties = PropertiesService.getScriptProperties();
-  const worker = readDiscordWorkerConfig(properties);
-  const channelId = readIdeaCheckProperty(
-    properties,
-    "DISCORD_IDEA_CHANNEL_ID",
-  );
-  if (!isIdeaCheckDiscordId(channelId)) {
-    throw new Error(
-      "DISCORD_IDEA_CHANNEL_ID にDiscordのチャンネルIDを設定してください。",
-    );
-  }
-  const spreadsheetId = readIdeaCheckProperty(properties, "SPREADSHEET_ID");
+  const startedAt = Date.now();
+  const performance = {};
+  let phaseStartedAt = startedAt;
 
-  const lock = LockService.getScriptLock();
-  lock.waitLock(10000);
+  function measure(key) {
+    const now = Date.now();
+    performance[key] = now - phaseStartedAt;
+    phaseStartedAt = now;
+  }
+
+  let outcome = "failed";
+  let lock;
+  let lockAcquired = false;
+
   try {
+    const properties = PropertiesService.getScriptProperties();
+    const worker = readDiscordWorkerConfig(properties);
+    const channelId = readIdeaCheckProperty(
+      properties,
+      "DISCORD_IDEA_CHANNEL_ID",
+    );
+    if (!isIdeaCheckDiscordId(channelId)) {
+      throw new Error(
+        "DISCORD_IDEA_CHANNEL_ID にDiscordのチャンネルIDを設定してください。",
+      );
+    }
+    const spreadsheetId = readIdeaCheckProperty(properties, "SPREADSHEET_ID");
+
+    measure("config_ms");
+
+    lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    lockAcquired = true;
+    measure("lock_wait_ms");
     const spreadsheet = SpreadsheetApp.openById(spreadsheetId);
+    measure("spreadsheet_open_ms");
     const settings = openIdeaCheckSettings(spreadsheet);
     const { guideId, checkpoint, guildId, officerChannelId, officerRoleId } = readIdeaCheckSettings(settings);
     const afterMessageId = checkpoint?.id || guideId;
+    measure("settings_read_ms");
 
     const messages = fetchNewIdeaCheckMessages(
       channelId,
       afterMessageId,
       worker,
     );
+    measure("fetch_messages_ms");
+    performance.fetched_count = messages.length;
+
     const candidates = messages.filter((message) =>
       isIdeaCheckCandidate(message, guideId),
     );
+    performance.candidate_count = candidates.length;
     let saved = [];
 
     if (candidates.length > 0) {
@@ -67,6 +91,9 @@ function checkIdeaPosts() {
       });
     }
 
+    measure("process_ideas_ms");
+    performance.saved_count = saved.length;
+
     if (messages.length > 0) {
       writeIdeaCheckCheckpoint(
         settings,
@@ -75,12 +102,35 @@ function checkIdeaPosts() {
       );
     }
 
+    measure("checkpoint_ms");
+
     console.log(
       `取得件数 ${messages.length}、対象件数 ${candidates.length}、新規登録件数 ${saved.length}`,
     );
+    outcome = "success";
     return saved;
   } finally {
-    lock.releaseLock();
+    try {
+      if (lockAcquired) {
+        const releaseStartedAt = Date.now();
+        try {
+          lock.releaseLock();
+        } finally {
+          performance.lock_release_ms =
+            Date.now() - releaseStartedAt;
+        }
+      }
+    } catch (error) {
+      outcome = "failed";
+      throw error;
+    } finally {
+      console.log(JSON.stringify({
+        event: "idea_poll_performance",
+        ...performance,
+        outcome,
+        total_ms: Date.now() - startedAt,
+      }));
+    }
   }
 }
 
