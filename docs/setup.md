@@ -75,7 +75,7 @@ GASのスクリプト プロパティは `DISCORD_WORKER_BASE_URL`、`GAS_TO_WOR
 
 ### アイデア投稿の登録・スレッド作成・初回案内を確認する
 
-実行する関数は `checkIdeaPosts`。GASエディタへ手動で反映する場合は、`checkIdeaPosts.js`、`ideaPostStore.js`、`ideaPostDiscord.js`、`ideaPostDiscussion.js`、`officerDiscussion.js`、`venueDecision.js`、`interactionReceiver.js`、`joinIdeaThread.js`、`discordWorker.js` を同じGASプロジェクトに入れる。GASは開発用Workerを通じてDiscord APIを利用する。 [Worker連携仕様](be1-worker-handoff.md)
+実行する関数は `checkIdeaPosts`。GASエディタへ手動で反映する場合は、`checkIdeaPosts.js`、`ideaPostStore.js`、`ideaPostDiscord.js`、`ideaPostDiscussion.js`、`officerDiscussion.js`、`venueDecision.js`、`projectPublication.js`、`interactionReceiver.js`、`discordWorker.js` を同じGASプロジェクトに入れる。GASは開発用Workerを通じてDiscord APIを利用する。 [Worker連携仕様](be1-worker-handoff.md)
 
 開発用GASの「プロジェクトの設定 → スクリプト プロパティ」に以下を設定する。
 
@@ -97,6 +97,17 @@ Botには [チャンネルごとの権限](discord-permissions.md) を付ける�
 5. 再実行して、一般・役員スレッドと各案内、ボタン付き返信が増えないことを確認する。
 
 処理に失敗した場合は取得位置を進めない。再実行時は保存済みのIDとDiscord上の投稿を確認して続ける。取得位置より前の投稿は処理対象から外す。
+
+### 会場判断後の企画公開を確認する
+
+`Settings` の `project_channel_id` に `#やってみよう！` のチャンネルIDを設定し、Ideas に `project_message_id` と `project_thread_id` の列を用意する。GASのWebアプリは最新版に再デプロイする。
+
+1. 役員が確認用スレッドで会場判断を選択する。
+2. 企画投稿チャンネルに下書きと公開スレッドが1組作られ、会場が必要なら「会場調整中」と表示されることを確認する。
+3. Ideas に両方のIDが保存され、ステータスが `PROJECT_CREATED` になることを確認する。
+4. 再操作しても企画が重複しないことを確認する。
+
+公開に失敗した場合は会場判断を維持し、`VENUE_DECIDED` のまま残す。GASで `publishPendingProjects` を手動実行するか、時間主導トリガー（1分間隔）を設定して未公開の企画を再処理する。
 
 ## 4. Cloudflare Workers開発環境の構築
 
