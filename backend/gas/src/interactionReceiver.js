@@ -79,6 +79,15 @@ function doPost(e) {
         guildId: data.guild_id,
       });
 
+      if (result.ok) {
+        try {
+          publishProjects_(result.idea_id);
+        } catch (error) {
+          console.error(`企画公開は再実行が必要です: ${error.message}`);
+          result.message += "\n企画公開は未完了です。再実行で公開を再開できます。";
+        }
+      }
+
       return receiverResponse(result.ok, result.code, {
         message: result.message,
         idea_id: result.idea_id,

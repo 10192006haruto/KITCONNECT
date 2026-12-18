@@ -14,6 +14,8 @@ const officerRole = sid(4);
 const officerMessageId = sid(5);
 const otherId = sid(6);
 const officerChannel = sid(7);
+const projectChannel = sid(12);
+const projectMessage = sid(13);
 
 const sourceDirectory = path.join(__dirname, "../src");
 
@@ -35,6 +37,7 @@ function harness(options = {}) {
     ["last_idea_message_id", ""],
     ["officer_channel_id", officerChannel],
     ["officer_role_id", officerRole],
+    ["project_channel_id", projectChannel],
   ];
 
   const ideas = [
@@ -51,6 +54,8 @@ function harness(options = {}) {
       "venue_required",
       "venue_decided_by",
       "venue_decided_at",
+      "project_message_id",
+      "project_thread_id",
     ],
     [
       ideaId,
@@ -84,6 +89,8 @@ function harness(options = {}) {
   let lockReleases = 0;
   let locked = false;
   let failColumn = options.failColumn || "";
+  let publishedMessage;
+  let threadCreated = false;
 
   function wrap(rows) {
     function range(start, col, height = 1, width = 1) {
@@ -219,6 +226,29 @@ function harness(options = {}) {
           locked,
         });
 
+        if (options.project && !payload.path.includes("/members/")) {
+          let data;
+          let status = 200;
+          let code = null;
+          if (payload.path === `/channels/${projectChannel}`) {
+            data = { id: projectChannel, guild_id: guildId, type: 0 };
+          } else if (payload.path === "/users/@me") {
+            data = { id: otherId };
+          } else if (payload.path.startsWith(`/channels/${sid(11)}/messages?`)) {
+            data = [{ id: ideaId, author: { id: userId }, content: "体験会を開きたい" }];
+          } else if (payload.path.startsWith(`/channels/${projectChannel}/messages?`)) {
+            data = publishedMessage ? [publishedMessage] : [];
+          } else if (payload.path === `/channels/${projectChannel}/messages`) {
+            publishedMessage = { id: projectMessage, author: { id: otherId }, ...payload.payload };
+            data = publishedMessage;
+          } else if (payload.path === `/channels/${projectChannel}/messages/${projectMessage}/threads`) {
+            if (threadCreated) { status = 400; code = 160004; }
+            else { threadCreated = true; data = { id: projectMessage }; }
+          } else if (payload.path === `/channels/${projectMessage}`) {
+            data = { id: projectMessage, parent_id: projectChannel };
+          } else { throw new Error(`Unexpected request: ${payload.path}`); }
+          return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ status, data, code }) };
+        }
         const status = options.memberStatus ?? 200;
 
         return {
@@ -250,6 +280,7 @@ function harness(options = {}) {
   return {
     ideas,
     settings,
+    publish: () => context.publishPendingProjects(),
     calls,
     writes,
     errors,
@@ -645,7 +676,7 @@ test("routes a signed venue_required request to the decision handler", () => {
   assert.equal(result.venue_decided_at, h.decision()[2]);
   assert.equal(h.ideas[1][2], "VENUE_DECIDED");
   assert.equal(result.thread_url, undefined);
-  assertReleased(h);
+  assertReleased(h, 2);
 });
 
 test("routes a signed venue_not_required request", () => {
@@ -659,7 +690,7 @@ test("routes a signed venue_not_required request", () => {
   assert.equal(result.code, "OK");
   assert.equal(result.venue_required, "FALSE");
   assert.equal(h.decision()[0], "FALSE");
-  assertReleased(h);
+  assertReleased(h, 2);
 });
 
 test("preserves ALREADY_DECIDED in the receiver response", () => {
@@ -681,7 +712,7 @@ test("preserves ALREADY_DECIDED in the receiver response", () => {
   assert.equal(result.venue_required, "TRUE");
   assert.deepEqual(h.decision(), saved);
   assert.equal(h.writes.length, writeCount);
-  assertReleased(h, 2);
+  assertReleased(h, 4);
 });
 
 test("preserves authorization failures in the receiver response", () => {
@@ -754,3 +785,27 @@ test("preserves decision failures in the receiver response", () => {
   assert.equal(h.writes.length, 0);
   assertReleased(h);
 });
+
+for (const [action, expected] of [["venue_required", "会場調整中"], ["venue_not_required", "会場を借りない"]]) {
+  test(`publishes one project for ${action}`, () => {
+    const h = harness({ project: true });
+    assert.equal(h.receive({ action }).success, true);
+    assert.equal(h.ideas[1][2], "PROJECT_CREATED");
+    assert.deepEqual(h.ideas[1].slice(12, 14), [projectMessage, projectMessage]);
+    assert.equal(h.receive({ action }).success, true);
+    const posts = h.calls.filter(call => call.payload.path === `/channels/${projectChannel}/messages`);
+    assert.equal(posts.length, 1);
+    assert.match(posts[0].payload.payload.content, new RegExp(expected));
+    assert.equal(h.publish(), 0);
+  });
+}
+for (const failColumn of ["project_message_id", "project_thread_id"]) {
+  test(`resumes publication after failed ${failColumn} save`, () => {
+    const h = harness({ project: true, failColumn });
+    assert.equal(h.receive().success, true);
+    assert.equal(h.ideas[1][2], "VENUE_DECIDED");
+    assert.equal(h.publish(), 1);
+    assert.equal(h.ideas[1][2], "PROJECT_CREATED");
+    assert.equal(h.calls.filter(call => call.payload.path === `/channels/${projectChannel}/messages`).length, 1);
+  });
+}

@@ -62,6 +62,7 @@ function readIdeaCheckSettings({ sheet, columns }) {
   const settingKeys = [
     "guild_id",
     "officer_channel_id",
+    "project_channel_id",
     "officer_role_id",
     "guide_message_id",
     "last_idea_message_id",
@@ -97,6 +98,7 @@ function readIdeaCheckSettings({ sheet, columns }) {
     checkpoint,
     guildId: settingId("guild_id"),
     officerChannelId: settings.get("officer_channel_id")?.value,
+    projectChannelId: settings.get("project_channel_id")?.value,
     officerRoleId: settings.get("officer_role_id")?.value,
   };
 }
