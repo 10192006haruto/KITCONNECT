@@ -11,7 +11,6 @@ function openIdeaCheckSheets(spreadsheetId) {
     "created_at",
     "thread_id",
     "initial_notice_id",
-    "announcement_message_id",
   ]);
   return { settings, ideas };
 }
@@ -51,7 +50,6 @@ function readIdeaCheckSettings({ sheet, columns }) {
   const settings = new Map();
   const settingKeys = [
     "guild_id",
-    "announcement_channel_id",
     "guide_message_id",
     "last_idea_message_id",
   ];
@@ -85,7 +83,6 @@ function readIdeaCheckSettings({ sheet, columns }) {
     guideId,
     checkpoint,
     guildId: settingId("guild_id"),
-    announcementChannelId: settings.get("announcement_channel_id")?.value,
   };
 }
 
@@ -178,7 +175,6 @@ function getIdeaCheckRecords({ sheet, columns }) {
       rowNumber: index + 2,
       threadId: row[columns.thread_id],
       initialNoticeId: row[columns.initial_notice_id],
-      announcementMessageId: row[columns.announcement_message_id],
     });
   });
   return records;

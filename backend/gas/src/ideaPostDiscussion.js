@@ -30,16 +30,8 @@ function prepareIdeaCheckDiscussions(ideas, candidates, settings) {
       );
     }
 
-    const summary =
-      (idea.content || "").trim().slice(0, 900).replace(/[\uD800-\uDBFF]$/, "") ||
-      "詳しくは元の投稿をご覧ください。";
-    const text = {
-      title: title.replace(/@/g, "@\u200B"),
-      summary: summary.replace(/@/g, "@\u200B"),
-    };
-
     if (!record.initialNoticeId) {
-      const notice = postIdeaCheckInitialNotice(idea, threadId, text, discord);
+      const notice = postIdeaCheckInitialNotice(idea, threadId, title, discord);
       saveIdeaCheckArtifact(
         ideas,
         idea.id,
@@ -48,35 +40,21 @@ function prepareIdeaCheckDiscussions(ideas, candidates, settings) {
         notice.id,
       );
     }
-
-    if (!record.announcementMessageId) {
-      const announcement = postIdeaCheckAnnouncement(
-        idea.id,
-        threadId,
-        text,
-        discord,
-      );
-      saveIdeaCheckArtifact(
-        ideas,
-        idea.id,
-        record,
-        "announcement_message_id",
-        announcement.id,
-      );
-    }
   }
 }
 
-function postIdeaCheckInitialNotice(
-  idea,
-  threadId,
-  { title, summary },
-  discord,
-) {
+function postIdeaCheckInitialNotice(idea, threadId, title, discord) {
+  const summary =
+    (idea.content || "").trim().slice(0, 900).replace(/[\uD800-\uDBFF]$/, "") ||
+    "詳しくは元の投稿をご覧ください。";
   const heading = "## 議論をはじめよう";
   const sourceUrl = `https://discord.com/channels/${discord.guildId}/${discord.channelId}/${idea.id}`;
   const sourceLine = `元の投稿 <${sourceUrl}>`;
-  const before = [heading, `@here <@${idea.author.id}>`, `**${title}**`].join("\n");
+  const before = [
+    heading,
+    `@here <@${idea.author.id}>`,
+    `**${title.replace(/@/g, "@\u200B")}**`,
+  ].join("\n");
   const after = [
     "想定人数や最低開催人数を、このスレッドで相談しましょう。",
     sourceLine,
@@ -87,54 +65,16 @@ function postIdeaCheckInitialNotice(
     discord,
     {
       nonce: `i${idea.id}`,
-      content: buildIdeaCheckMessageContent(before, summary, after),
+      content: buildIdeaCheckMessageContent(
+        before,
+        summary.replace(/@/g, "@\u200B"),
+        after,
+      ),
       allowed_mentions: { parse: ["everyone"], users: [idea.author.id] },
     },
     (message) =>
       message.content?.startsWith(heading) &&
       message.content.endsWith(sourceLine),
-  );
-}
-
-function postIdeaCheckAnnouncement(
-  ideaId,
-  threadId,
-  { title, summary },
-  discord,
-) {
-  const customId = `interest:${ideaId}`;
-  const legacyCustomId = `interested:${ideaId}`;
-  const threadUrl = `https://discord.com/channels/${discord.guildId}/${threadId}`;
-  const before = `@everyone 新しいアイデアが投稿されました！\n**${title}**`;
-  return postIdeaCheckMessage(
-    discord.announcementChannelId,
-    ideaId,
-    discord,
-    {
-      nonce: `a${ideaId}`,
-      content: buildIdeaCheckMessageContent(
-        before,
-        summary,
-        `議論用スレッド <${threadUrl}>`,
-      ),
-      allowed_mentions: { parse: ["everyone"] },
-      components: [
-        {
-          type: 1,
-          components: [
-            { type: 2, style: 1, label: "気になる", custom_id: customId },
-          ],
-        },
-      ],
-    },
-    (message) =>
-      message.components?.some((row) =>
-        row.components?.some(
-          (component) =>
-            component.custom_id === customId ||
-            component.custom_id === legacyCustomId,
-        ),
-      ),
   );
 }
 
