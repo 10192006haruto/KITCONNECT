@@ -9,6 +9,7 @@ const [guildId, ideaChannel, botId, userId, guide, ideaId, otherId, replyId, not
 const announcementId = sid(11);
 const officerChannel = sid(40);
 const officerRole = sid(41);
+const projectChannel = sid(42);
 const officerMessageId = sid(20);
 const officerButtonId = sid(21);
 const sourceDirectory = path.join(__dirname, "../src");
@@ -36,12 +37,14 @@ function harness({
   releaseFailure = false,
   clock = null,
   random = Math.random,
+  ideaPoll = false,
 } = {}) {
   const settings = [
     ["key", "value"], ["guild_id", guildId],
     ["guide_message_id", guide], ["last_idea_message_id", ""],
     ["officer_channel_id", officerChannel],
     ["officer_role_id", officerRole],
+    ["project_channel_id", projectChannel],
   ];
   const ideas = [["idea_id", "author_id", "status", "created_at", "thread_id", "initial_notice_id", "announcement_message_id", "officer_message_id", "officer_thread_id"]];
   if (storedIdeaId) {
@@ -57,7 +60,16 @@ function harness({
     [ideaChannel, [
       message(replyId, { type: 6 }),
       message(otherId, { author: { id: botId, bot: true } }),
-      message(ideaId), message(guide),
+      message(ideaId, ideaPoll ? {
+        poll: {
+          question: { text: "参加したい？" },
+          answers: [
+            { answer_id: 1, poll_media: { text: "はい" } },
+            { answer_id: 2, poll_media: { text: "いいえ" } },
+          ],
+        },
+      } : {}),
+      message(guide),
     ]],
     [ideaId, []],
     [officerChannel, []],
@@ -248,8 +260,19 @@ function harness({
         assert.equal(body.enforce_nonce, true);
         assert.equal(body.nonce, `o${ideaId}`);
         assert.deepEqual(body.allowed_mentions, { parse: [] });
-        assert.ok(body.content.includes("開催準備の確認"));
-        assert.deepEqual(body.message_reference, { type: 1, message_id: ideaId, channel_id: ideaChannel });
+        assert.ok(
+          body.content.startsWith("# 📣 KITHUB、新企画の予感！！！\n"),
+        );
+
+        if (ideaPoll) {
+          assert.equal(body.message_reference, undefined);
+        } else {
+          assert.deepEqual(body.message_reference, {
+            type: 1,
+            message_id: ideaId,
+            channel_id: ideaChannel,
+          });
+        }
         assert.ok(body.content.length <= 2000);
 
         officerCounts.message++;
@@ -709,6 +732,462 @@ test("rejects missing officer role configuration", () => {
   assert.equal(h.ideas.length, 1);
 });
 
+
+test("renders the new officer announcement design", () => {
+  const h = harness({ ideaContent: "技術交流会" });
+
+  h.run();
+
+  const posted = h.entries.get(officerChannel)[0];
+  const content = posted.content;
+
+  const expected = [
+    "# 📣 KITHUB、新企画の予感！！！",
+    "",
+    "## 💡 【技術交流会】",
+    "",
+    "## 📋 アイデアの情報",
+    "",
+    `- 👤 提案者：<@${userId}>`,
+    "- 📝 アイデア：技術交流会",
+    "- 🚦 ステータス：会場確認なう",
+    "",
+    "## 🔗 関連リンク",
+    "",
+    `- [💬 やってみよう！](https://discord.com/channels/${guildId}/${projectChannel})`,
+    `- [📨 元のアイデア投稿](https://discord.com/channels/${guildId}/${ideaChannel}/${ideaId})`,
+    "",
+    "元のアイデアを転送しました。",
+    "",
+    "## 🚀 アイデアを実現しよう！",
+    "",
+    "役員のみなさん、開催に向けた確認をお願いします！",
+    "",
+    "みんなの「やりたい！」を一緒に形にしていこう！！！",
+  ].join("\n");
+
+  assert.equal(content, expected);
+  assert.deepEqual(posted.allowed_mentions, { parse: [] });
+  assert.equal(posted.nonce, `o${ideaId}`);
+  assert.equal(posted.enforce_nonce, true);
+});
+
+test("renders the new venue question and buttons", () => {
+  const h = harness({ ideaContent: "技術交流会" });
+
+  h.run();
+
+  const posted = h.entries.get(officerMessageId)[0];
+
+  assert.equal(posted.content, [
+    "# 🏫 会場はどうする？",
+    "",
+    "企画を実現するための第一歩！",
+    "",
+    "今回の企画では、会場を借りる必要はある？",
+    "",
+    "- 🏫 会場を借りる：会場の確保・調整が必要な企画",
+    "- 🌐 会場を借りない：会場の確保・調整が不要な企画",
+    "",
+    "ボタンを押して、次のステップに進もう！",
+  ].join("\n"));
+
+  assert.deepEqual(posted.components, [{
+    type: 1,
+    components: [
+      {
+        type: 2,
+        style: 3,
+        label: "借りる！",
+        custom_id: `venue_required:${ideaId}`,
+      },
+      {
+        type: 2,
+        style: 2,
+        label: "借りない！",
+        custom_id: `venue_not_required:${ideaId}`,
+      },
+    ],
+  }]);
+
+  assert.deepEqual(posted.allowed_mentions, { parse: [] });
+  assert.equal(posted.nonce, `v${ideaId}`);
+  assert.equal(posted.enforce_nonce, true);
+});
+
+function officerQuoteContext() {
+  const context = vm.createContext({});
+
+  vm.runInContext(
+    fs.readFileSync(
+      path.join(sourceDirectory, "officerDiscussion.js"),
+      "utf8",
+    ),
+    context,
+  );
+
+  return context;
+}
+
+test("quotes multiple lines and normalizes line endings", () => {
+  const { buildOfficerQuote } = officerQuoteContext();
+
+  assert.equal(
+    buildOfficerQuote("A\r\nB\rC\nD\u2028E\u2029F", 100),
+    "> A\n> B\n> C\n> D\n> E\n> F",
+  );
+});
+
+test("preserves a quote that exactly fits its budget", () => {
+  const { buildOfficerQuote } = officerQuoteContext();
+
+  assert.equal(buildOfficerQuote("ABC", 5), "> ABC");
+});
+
+test("marks a truncated quote with an ellipsis", () => {
+  const { buildOfficerQuote } = officerQuoteContext();
+
+  assert.equal(buildOfficerQuote("ABCDE", 5), "> AB…");
+});
+
+test("marks truncation at a line boundary", () => {
+  const { buildOfficerQuote } = officerQuoteContext();
+
+  assert.equal(buildOfficerQuote("ABC\nDEF", 6), "> ABC…");
+  assert.equal(buildOfficerQuote("ABC\nDEF", 7), "> ABC…");
+  assert.equal(buildOfficerQuote("ABC\nDEF", 8), "> ABC…");
+});
+
+test("does not split a surrogate pair during truncation", () => {
+  const { buildOfficerQuote } = officerQuoteContext();
+
+  assert.equal(buildOfficerQuote("A😀BC", 5), "> A…");
+});
+
+test("does not leave an incomplete Markdown escape", () => {
+  const { buildOfficerQuote } = officerQuoteContext();
+
+  assert.equal(buildOfficerQuote("A*BC", 5), "> A…");
+});
+
+test("neutralizes mentions and escapes Markdown in quotes", () => {
+  const { buildOfficerQuote } = officerQuoteContext();
+
+  const quote = buildOfficerQuote(
+    "@everyone @here <@123> <@&456> **bold**",
+    200,
+  );
+
+  assert.ok(!quote.includes("@everyone"));
+  assert.ok(!quote.includes("@here"));
+  assert.ok(!quote.includes("<@123>"));
+  assert.ok(!quote.includes("<@&456>"));
+  assert.ok(quote.includes("@\u200Beveryone"));
+  assert.ok(quote.includes("@\u200Bhere"));
+  assert.ok(quote.includes("\\*\\*bold\\*\\*"));
+});
+
+test("rejects an insufficient quote budget", () => {
+  const { buildOfficerQuote } = officerQuoteContext();
+
+  assert.throws(
+    () => buildOfficerQuote("ABC", 2),
+    /文字数上限/,
+  );
+});
+
+test("preserves officer links and footer when truncating long ideas", () => {
+  const h = harness({
+    ideaPoll: true,
+    ideaContent: "技術交流会" + "😀@everyone **本文** ".repeat(90),
+  });
+
+  h.run();
+
+  const posted = h.entries.get(officerChannel)[0];
+  const content = posted.content;
+
+  assert.ok(content.length <= 2000);
+  assert.ok(content.includes("…"));
+  assert.ok(!content.includes("@everyone"));
+
+  assert.ok(content.includes(
+    `https://discord.com/channels/${guildId}/${projectChannel}`,
+  ));
+
+  assert.ok(content.includes(
+    `https://discord.com/channels/${guildId}/${ideaChannel}/${ideaId}`,
+  ));
+
+  assert.ok(content.endsWith(
+    "みんなの「やりたい！」を一緒に形にしていこう！！！",
+  ));
+
+  assert.deepEqual(posted.allowed_mentions, { parse: [] });
+});
+
+test("keeps officer titles on one line despite unusual line endings", () => {
+  const h = harness({
+    ideaPoll: true,
+    ideaContent: "技術交流会\r追加情報\u2028詳細",
+  });
+
+  h.run();
+
+  const content = h.entries.get(officerChannel)[0].content;
+
+  assert.ok(content.includes(
+    "## 💡 【技術交流会 追加情報 詳細】\n",
+  ));
+
+  assert.ok(content.includes(
+    "> 技術交流会\n> 追加情報\n> 詳細",
+  ));
+});
+
+function legacyOfficerContent(id = ideaId) {
+  return [
+    "## 開催準備の確認",
+    "",
+    "技術交流会",
+    "",
+    `元の投稿 <https://discord.com/channels/${guildId}/${ideaChannel}/${id}>`,
+  ].join("\n");
+}
+
+test("recovers a legacy officer message without reposting", () => {
+  const h = harness({ failColumn: "officer_message_id" });
+
+  assert.throws(h.run, /simulated sheet write failure/);
+
+  const existing = h.entries.get(officerChannel)[0];
+  existing.content = legacyOfficerContent();
+
+  assert.equal(h.run().length, 0);
+
+  assert.deepEqual(h.officerCounts, {
+    message: 1,
+    thread: 1,
+    buttons: 1,
+  });
+
+  assert.deepEqual(
+    h.ideas[1].slice(7, 9),
+    [officerMessageId, officerMessageId],
+  );
+
+  assert.equal(h.entries.get(officerChannel).length, 1);
+  assert.equal(existing.content, legacyOfficerContent());
+  assert.equal(h.checkpoint(), announcementId);
+});
+
+for (const design of ["legacy", "current"]) {
+  test(`does not recover a ${design} officer message for another idea`, () => {
+    const h = harness();
+
+    const content = design === "legacy"
+      ? legacyOfficerContent(otherId)
+      : [
+          "# 📣 KITHUB、新企画の予感！！！",
+          "",
+          `- [📨 元のアイデア投稿](https://discord.com/channels/${guildId}/${ideaChannel}/${otherId})`,
+          "",
+          "別のアイデア",
+        ].join("\n");
+
+    h.entries.get(officerChannel).push({
+      id: sid(30),
+      type: 0,
+      author: { id: botId, bot: true },
+      content,
+    });
+
+    h.run();
+
+    assert.equal(h.officerCounts.message, 1);
+    assert.equal(h.entries.get(officerChannel).length, 2);
+    assert.equal(h.ideas[1][7], officerMessageId);
+  });
+
+  test(`does not recover a ${design} officer message from a user`, () => {
+    const h = harness();
+
+    const content = design === "legacy"
+      ? legacyOfficerContent()
+      : [
+          "# 📣 KITHUB、新企画の予感！！！",
+          "",
+          `- [📨 元のアイデア投稿](https://discord.com/channels/${guildId}/${ideaChannel}/${ideaId})`,
+          "",
+          "偽の投稿",
+        ].join("\n");
+
+    h.entries.get(officerChannel).push({
+      id: sid(30),
+      type: 0,
+      author: { id: userId },
+      content,
+    });
+
+    h.run();
+
+    assert.equal(h.officerCounts.message, 1);
+    assert.equal(h.entries.get(officerChannel).length, 2);
+    assert.equal(h.ideas[1][7], officerMessageId);
+  });
+}
+
+test("reuses legacy venue buttons during recovery", () => {
+  const h = harness({ failCheckpoint: true });
+
+  assert.throws(h.run, /simulated checkpoint write failure/);
+
+  const existing = h.entries.get(officerMessageId)[0];
+
+  existing.content = "会場を借りる必要がありますか？";
+  existing.components[0].components[0].label = "会場を借りる";
+  existing.components[0].components[1].label = "会場を借りない";
+
+  assert.equal(h.run().length, 0);
+
+  assert.deepEqual(h.officerCounts, {
+    message: 1,
+    thread: 1,
+    buttons: 1,
+  });
+
+  assert.equal(h.entries.get(officerMessageId).length, 1);
+  assert.equal(existing.content, "会場を借りる必要がありますか？");
+  assert.equal(h.checkpoint(), announcementId);
+});
+
+
+test("quotes poll ideas without forwarding", () => {
+  const h = harness({
+    ideaPoll: true,
+    ideaContent: "技術交流会\n参加者募集",
+  });
+
+  h.run();
+
+  const posted = h.entries.get(officerChannel)[0];
+
+  assert.equal(posted.message_reference, undefined);
+  assert.ok(posted.content.includes(
+    "> 技術交流会\n> 参加者募集",
+  ));
+  assert.ok(!posted.content.includes(
+    "元のアイデアを転送しました。",
+  ));
+  assert.deepEqual(posted.allowed_mentions, { parse: [] });
+});
+
+test("forwards normal ideas without duplicating the quote", () => {
+  const h = harness({
+    ideaContent: "技術交流会\n参加者募集",
+  });
+
+  h.run();
+
+  const posted = h.entries.get(officerChannel)[0];
+
+  assert.deepEqual(posted.message_reference, {
+    type: 1,
+    message_id: ideaId,
+    channel_id: ideaChannel,
+  });
+  assert.ok(posted.content.includes(
+    "元のアイデアを転送しました。",
+  ));
+  assert.ok(!posted.content.includes("> 参加者募集"));
+  assert.deepEqual(posted.allowed_mentions, { parse: [] });
+});
+
+for (const design of [
+  "legacy-forward",
+  "legacy-link",
+  "current-forward",
+  "current-link",
+]) {
+  test(`recovers ${design} officer messages without duplication`, () => {
+    const h = harness({
+      failColumn: "officer_message_id",
+    });
+
+    assert.throws(h.run, /simulated sheet write failure/);
+
+    const existing = h.entries.get(officerChannel)[0];
+
+    if (design === "legacy-forward") {
+      existing.content =
+        "## 開催準備の確認\n元のアイデアを転送しました。";
+    }
+
+    if (design === "legacy-link") {
+      existing.content = [
+        "## 開催準備の確認",
+        `[🔗 元のアイデアを見る](https://discord.com/channels/${guildId}/${ideaChannel}/${ideaId})`,
+      ].join("\n");
+    }
+
+    if (design.endsWith("-link")) {
+      delete existing.message_reference;
+    }
+
+    assert.equal(h.run().length, 0);
+    assert.equal(h.officerCounts.message, 1);
+    assert.equal(h.entries.get(officerChannel).length, 1);
+    assert.equal(h.ideas[1][7], officerMessageId);
+  });
+}
+
+for (const design of ["legacy", "current"]) {
+  for (const [reason, reference] of [
+    ["wrong message", {
+      type: 1,
+      message_id: otherId,
+      channel_id: ideaChannel,
+    }],
+    ["wrong channel", {
+      type: 1,
+      message_id: ideaId,
+      channel_id: projectChannel,
+    }],
+    ["wrong type", {
+      type: 0,
+      message_id: ideaId,
+      channel_id: ideaChannel,
+    }],
+  ]) {
+    test(`rejects ${design} recovery with ${reason}`, () => {
+      const h = harness();
+
+      const content = design === "legacy"
+        ? legacyOfficerContent()
+        : [
+            "# 📣 KITHUB、新企画の予感！！！",
+            "",
+            `- [📨 元のアイデア投稿](https://discord.com/channels/${guildId}/${ideaChannel}/${ideaId})`,
+            "",
+            "転送済み投稿",
+          ].join("\n");
+
+      h.entries.get(officerChannel).push({
+        id: sid(30),
+        type: 0,
+        author: { id: botId, bot: true },
+        content,
+        message_reference: reference,
+      });
+
+      h.run();
+
+      assert.equal(h.officerCounts.message, 1);
+      assert.equal(h.entries.get(officerChannel).length, 2);
+      assert.equal(h.ideas[1][7], officerMessageId);
+    });
+  }
+}
 
 // INF-4: Performance instrumentation
 

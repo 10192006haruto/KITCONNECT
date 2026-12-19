@@ -36,7 +36,7 @@ function checkIdeaPosts() {
     const spreadsheet = SpreadsheetApp.openById(spreadsheetId);
     measure("spreadsheet_open_ms");
     const settings = openIdeaCheckSettings(spreadsheet);
-    const { guideId, checkpoint, guildId, officerChannelId, officerRoleId } = readIdeaCheckSettings(settings);
+    const { guideId, checkpoint, guildId, officerChannelId, officerRoleId, projectChannelId } = readIdeaCheckSettings(settings);
     const afterMessageId = checkpoint?.id || guideId;
     measure("settings_read_ms");
 
@@ -64,6 +64,15 @@ function checkIdeaPosts() {
         "Settings の officer_role_id",
       );
 
+      const projectChannel = readIdeaCheckId(
+        projectChannelId,
+        "Settings の project_channel_id",
+      );
+
+      if ([channelId, officerChannel].includes(projectChannel)) {
+        throw new Error("企画チャンネルは他のチャンネルと分離してください。");
+      }
+
       if (officerChannel === channelId) {
         throw new Error("役員用チャンネルとアイデア投稿チャンネルは分離してください。");
       }
@@ -87,6 +96,7 @@ function checkIdeaPosts() {
         guildId,
         channelId,
         officerChannelId: officerChannel,
+        projectChannelId: projectChannel,
         worker,
       });
     }

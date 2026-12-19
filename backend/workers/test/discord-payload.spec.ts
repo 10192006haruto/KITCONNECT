@@ -395,6 +395,159 @@ describe("Officer and project payload restrictions", () => {
   });
 });
 
+describe("Officer UI migration payload restrictions", () => {
+  const currentOfficer = {
+    ...officer,
+    content: "# 📣 KITHUB、新企画の予感！！！\nテスト",
+  };
+
+  const currentVenue = {
+    ...venue,
+    content: [
+      "# 🏫 会場はどうする？",
+      "",
+      "企画を実現するための第一歩！",
+      "",
+      "今回の企画では、会場を借りる必要はある？",
+      "",
+      "- 🏫 会場を借りる：会場の確保・調整が必要な企画",
+      "- 🌐 会場を借りない：会場の確保・調整が不要な企画",
+      "",
+      "ボタンを押して、次のステップに進もう！",
+    ].join("\n"),
+    components: [{
+      type: 1,
+      components: [
+        {
+          ...venue.components[0].components[0],
+          label: "借りる！",
+        },
+        {
+          ...venue.components[0].components[1],
+          label: "借りない！",
+        },
+      ],
+    }],
+  };
+
+  it.each([officer, currentOfficer])(
+    "accepts legacy and current officer messages",
+    (payload) => {
+      expect(isValidMessagePayload(
+        "officer", payload, ideaId,
+      )).toBe(true);
+    },
+  );
+
+  it.each([venue, currentVenue])(
+    "accepts matching venue designs",
+    (payload) => {
+      expect(isValidMessagePayload(
+        "officer_thread", payload, ideaId,
+      )).toBe(true);
+    },
+  );
+
+  it.each([
+    { ...venue, components: currentVenue.components },
+    { ...currentVenue, components: venue.components },
+  ])("rejects mixed venue designs", (payload) => {
+    expect(isValidMessagePayload(
+      "officer_thread", payload, ideaId,
+    )).toBe(false);
+  });
+
+  it.each([
+    { ...currentOfficer, content: "unexpected" },
+    {
+      ...currentOfficer,
+      content: currentOfficer.content + "a".repeat(2000),
+    },
+    { ...currentOfficer, nonce: `v${ideaId}` },
+    { ...currentOfficer, enforce_nonce: false },
+    {
+      ...currentOfficer,
+      allowed_mentions: { parse: ["users"] },
+    },
+    {
+      ...currentOfficer,
+      allowed_mentions: { parse: [], users: [userId] },
+    },
+    { ...currentOfficer, embeds: [] },
+  ])("rejects invalid current officer payloads", (payload) => {
+    expect(isValidMessagePayload(
+      "officer", payload, ideaId,
+    )).toBe(false);
+  });
+
+  it.each([
+    { ...currentVenue, content: currentVenue.content + "!" },
+    { ...currentVenue, nonce: `o${ideaId}` },
+    { ...currentVenue, enforce_nonce: false },
+    {
+      ...currentVenue,
+      allowed_mentions: { parse: ["everyone"] },
+    },
+    {
+      ...currentVenue,
+      allowed_mentions: { parse: [], roles: [otherId] },
+    },
+    { ...currentVenue, embeds: [] },
+    { ...currentVenue, components: [] },
+  ])("rejects invalid current venue payloads", (payload) => {
+    expect(isValidMessagePayload(
+      "officer_thread", payload, ideaId,
+    )).toBe(false);
+  });
+
+  it.each([
+    { label: "会場を借りる" },
+    { style: 4 },
+    { custom_id: `venue_required:${otherId}` },
+    { type: 3 },
+    { disabled: true },
+  ])("rejects modified current venue buttons", (change) => {
+    expect(isValidMessagePayload("officer_thread", {
+      ...currentVenue,
+      components: [{
+        type: 1,
+        components: [
+          {
+            ...currentVenue.components[0].components[0],
+            ...change,
+          },
+          currentVenue.components[0].components[1],
+        ],
+      }],
+    }, ideaId)).toBe(false);
+  });
+
+  it("rejects reversed current venue buttons", () => {
+    expect(isValidMessagePayload("officer_thread", {
+      ...currentVenue,
+      components: [{
+        type: 1,
+        components: [
+          ...currentVenue.components[0].components,
+        ].reverse(),
+      }],
+    }, ideaId)).toBe(false);
+  });
+
+  it("rejects additional current venue buttons", () => {
+    expect(isValidMessagePayload("officer_thread", {
+      ...currentVenue,
+      components: [{
+        type: 1,
+        components: [
+          ...currentVenue.components[0].components,
+          currentVenue.components[0].components[0],
+        ],
+      }],
+    }, ideaId)).toBe(false);
+  });
+});
+
 for (const [kind, payload] of [["officer", officer], ["project", project]] as const) {
   it(`allows ${kind} forwards only from the configured idea channel`, () => {
     const reference = { type: 1, message_id: ideaId, channel_id: otherId };
@@ -404,6 +557,79 @@ for (const [kind, payload] of [["officer", officer], ["project", project]] as co
     }
   });
 }
+
+describe("Current officer forwarding restrictions", () => {
+  const reference = {
+    type: 1,
+    message_id: ideaId,
+    channel_id: otherId,
+  };
+
+  const forwarded = {
+    ...officer,
+    content: "# 📣 KITHUB、新企画の予感！！！\nテスト",
+    message_reference: reference,
+  };
+
+  it("accepts a current officer message with a valid forward", () => {
+    expect(isValidMessagePayload(
+      "officer", forwarded, userId, otherId,
+    )).toBe(true);
+  });
+
+  it.each([
+    ["wrong message", { ...reference, message_id: userId }],
+    ["wrong channel", { ...reference, channel_id: userId }],
+    ["wrong type", { ...reference, type: 0 }],
+    ["extra reference field", { ...reference, guild_id: userId }],
+  ] as const)("rejects a current officer forward with %s", (_, invalid) => {
+    expect(isValidMessagePayload(
+      "officer",
+      { ...forwarded, message_reference: invalid },
+      userId,
+      otherId,
+    )).toBe(false);
+  });
+
+  it("rejects a forward without a configured idea channel", () => {
+    expect(isValidMessagePayload(
+      "officer", forwarded, userId,
+    )).toBe(false);
+  });
+
+  it("rejects a forwarded message with unsafe mentions", () => {
+    expect(isValidMessagePayload(
+      "officer",
+      {
+        ...forwarded,
+        allowed_mentions: { parse: ["everyone"] },
+      },
+      userId,
+      otherId,
+    )).toBe(false);
+  });
+
+  it("rejects a forwarded message with extra payload fields", () => {
+    expect(isValidMessagePayload(
+      "officer",
+      { ...forwarded, embeds: [] },
+      userId,
+      otherId,
+    )).toBe(false);
+  });
+
+  it("rejects an oversized forwarded message", () => {
+    expect(isValidMessagePayload(
+      "officer",
+      {
+        ...forwarded,
+        content: forwarded.content + "a".repeat(2000),
+      },
+      userId,
+      otherId,
+    )).toBe(false);
+  });
+});
 
 it("accepts only approved project thread notices bound to the destination thread", () => {
   const content = [
