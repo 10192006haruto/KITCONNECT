@@ -138,7 +138,7 @@ function postIdeaCheckInitialNotice(idea, threadId, discord) {
     "",
     `-# ${thought}`,
     "",
-    sourceLine,
+    `## ${sourceLine}`,
   ].join("\n");
   return postIdeaCheckMessage(
     threadId,
