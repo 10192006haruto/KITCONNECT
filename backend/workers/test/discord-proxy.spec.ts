@@ -424,6 +424,82 @@ describe("Discord proxy authorization", () => {
     return upstream;
   }
 
+  const editableContent = "# 🎉 KITHUB、新企画始動！！！\n\n## 🚦 現在のステータス\n🟡 開催準備中！";
+  const editedContent = editableContent.replace("🟡 開催準備中！", "# 🟢 開催決定！！！");
+  const editPath = `/channels/${projectId}/messages/${messageId}`;
+  const editPayload = { content: editedContent, allowed_mentions: { parse: [] } };
+  const editableMessage = { id: messageId, channel_id: projectId, author: bot, content: editableContent };
+
+  it("allows editing a Bot-owned project message linked to its project thread", async () => {
+    const upstream = mockLookups([projectChannel, editableMessage, bot, projectThread, { ...editableMessage, content: editedContent }]);
+    const result = await send({ method: "PATCH", path: editPath, payload: editPayload });
+    expect(result.status).toBe(200);
+    expect(upstream).toHaveBeenCalledTimes(5);
+    expect(upstream.mock.calls[4][1]?.method).toBe("PATCH");
+    expect(JSON.parse(String(upstream.mock.calls[4][1]?.body))).toEqual(editPayload);
+  });
+
+  it.each([
+    { existing: { ...editableMessage, author: { id: userId } }, relatedThread: projectThread },
+    { existing: editableMessage, relatedThread: discussionThread },
+    { existing: { ...editableMessage, content: "unrelated bot message" }, relatedThread: projectThread },
+  ])("rejects editing an unrelated or non-Bot project message", async ({ existing, relatedThread }) => {
+    const upstream = mockLookups([projectChannel, existing, bot, relatedThread]);
+    const result = await send({ method: "PATCH", path: editPath, payload: editPayload });
+    expect(result.status).toBe(403);
+    expect(upstream.mock.calls.every(call => call[1]?.method === "GET")).toBe(true);
+  });
+
+  it("rejects edit payloads with unrestricted mentions or additional fields", async () => {
+    for (const payload of [{ ...editPayload, allowed_mentions: { parse: ["everyone"] } }, { ...editPayload, components: [] }]) {
+      const upstream = mockLookups([projectChannel]);
+      const result = await send({ method: "PATCH", path: editPath, payload });
+      expect(result.status).toBe(403);
+      expect(upstream).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("allows reading an individual project message only in the project channel", async () => {
+    const upstream = mockLookups([projectChannel, editableMessage]);
+    expect((await send({ method: "GET", path: editPath })).status).toBe(200);
+    expect(upstream).toHaveBeenCalledTimes(2);
+    const blocked = mockLookups([]);
+    expect((await send({ method: "GET", path: `${channel}/messages/${messageId}` })).status).toBe(403);
+    expect(blocked).not.toHaveBeenCalled();
+  });
+
+  it("allows an update command reply in the project thread", async () => {
+    const upstream = mockLookups([projectThread, bot, { id: otherId }]);
+    const result = await send({ method: "POST", path: `${thread}/messages`, payload: {
+      content: "🔨 おおお！！企画が育ってきたぞ！！！\n\n企画情報を更新しました！",
+      nonce: `u${otherId}`, enforce_nonce: true,
+      allowed_mentions: { parse: [], replied_user: false },
+      message_reference: { message_id: otherId, fail_if_not_exists: true },
+    } });
+    expect(result.status).toBe(200);
+    expect(upstream).toHaveBeenCalledTimes(3);
+  });
+
+  it("allows a single dedicated instruction message in its own project thread", async () => {
+    const guide = [
+      "# 📝 企画情報を育てよう！！！", "",
+      "話し合いで決まったことを、元の企画メッセージに反映できるぞ！", "",
+      "## 💡 やり方", "",
+      "発案者・役員は、下の入力例をコピーして、変更したい項目だけ残してこのスレッドに投稿してね！", "",
+      "```text", "!企画更新", "主催者：ふら", "開催日時：12月22日 17:00", "最低開催人数：3人", "開催形式：対面", "開催内容：ラズパイ体験会", "会場：ACT314", "ステータス：参加者募集中", "```", "",
+      "## 🚦 ステータスを変更しよう！", "", "- 🟡 開催準備中", "- 🔵 参加者募集中", "- 🟢 開催決定", "- 🟣 開催終了", "- 🔴 中止", "",
+      "コマンドを送ったら、はぶぽむが企画情報を更新するよ！",
+      "-# 入力しなかった項目はそのまま。反映されるまで少し待ってね。",
+    ].join("\n");
+    const payload = { content: guide, nonce: `g${threadId}`, enforce_nonce: true, allowed_mentions: { parse: [] } };
+    const upstream = mockLookups([projectThread, bot, { id: otherId }]);
+    expect((await send({ method: "POST", path: `${thread}/messages`, payload })).status).toBe(200);
+    expect(upstream).toHaveBeenCalledTimes(3);
+    const blocked = mockLookups([projectThread, bot]);
+    expect((await send({ method: "POST", path: `${thread}/messages`, payload: { ...payload, nonce: `g${otherId}` } })).status).toBe(403);
+    expect(blocked).toHaveBeenCalledTimes(2);
+  });
+
   function expectOnlyLookups(
     upstream: ReturnType<typeof mockLookups>,
     paths: string[],

@@ -30,7 +30,7 @@ export function isValidContent(
 
 export function readNonceIdeaId(
   value: unknown,
-  prefix: "a" | "i" | "o" | "v" | "p" | "n",
+  prefix: "a" | "i" | "o" | "v" | "p" | "n" | "u" | "g",
 ): string | null {
   if (
     typeof value !== "string" ||
@@ -300,6 +300,54 @@ const projectNoticeLines = [
   "- [ ] waiwaiする！！！",
 ];
 
+const projectUpdateGuide = [
+  "# 📝 企画情報を育てよう！！！",
+  "",
+  "話し合いで決まったことを、元の企画メッセージに反映できるぞ！",
+  "",
+  "## 💡 やり方",
+  "",
+  "発案者・役員は、下の入力例をコピーして、変更したい項目だけ残してこのスレッドに投稿してね！",
+  "",
+  "```text",
+  "!企画更新",
+  "主催者：ふら",
+  "開催日時：12月22日 17:00",
+  "最低開催人数：3人",
+  "開催形式：対面",
+  "開催内容：ラズパイ体験会",
+  "会場：ACT314",
+  "ステータス：参加者募集中",
+  "```",
+  "",
+  "## 🚦 ステータスを変更しよう！",
+  "",
+  "- 🟡 開催準備中",
+  "- 🔵 参加者募集中",
+  "- 🟢 開催決定",
+  "- 🟣 開催終了",
+  "- 🔴 中止",
+  "",
+  "コマンドを送ったら、はぶぽむが企画情報を更新するよ！",
+  "-# 入力しなかった項目はそのまま。反映されるまで少し待ってね。",
+].join("\n");
+
+const projectUpdateReplies = [
+  "🔨 おおお！！企画が育ってきたぞ！！！\n\n企画情報を更新しました！",
+  "入力内容を確認してね！ `!企画更新` に続けて項目名と値を1行ずつ書いてください。",
+  "企画情報を変更できるのは発案者と役員です。",
+  "企画情報を更新できませんでした。入力内容を短くして再度お試しください。",
+  "この企画の公開メッセージは更新に対応していません。",
+];
+
+export function isValidProjectEditPayload(payload: unknown): boolean {
+  return isRecord(payload) &&
+    hasExactKeys(payload, ["content", "allowed_mentions"]) &&
+    isValidContent(payload.content) &&
+    projectPublicationTitles.some(title => (payload.content as string).startsWith(`# ${title}\n`)) &&
+    hasNoMentions(payload.allowed_mentions);
+}
+
 const commonMessageKeys = [
   "content",
   "nonce",
@@ -411,6 +459,17 @@ export function isValidMessagePayload(
     }
 
     case "project_thread": {
+      const commandId = readNonceIdeaId(payload.nonce, "u");
+      if (commandId) {
+        return hasExactKeys(payload, [...commonMessageKeys, "message_reference"]) &&
+          projectUpdateReplies.includes(content) &&
+          hasSafeReplyMentions(payload.allowed_mentions) &&
+          hasValidMessageReference(payload.message_reference, commandId);
+      }
+      if (readNonceIdeaId(payload.nonce, "g") === channelId) {
+        return hasExactKeys(payload, commonMessageKeys) &&
+          content === projectUpdateGuide && hasNoMentions(payload.allowed_mentions);
+      }
       const threadId = readNonceIdeaId(payload.nonce, "n");
       return threadId === channelId &&
         hasExactKeys(payload, commonMessageKeys) &&

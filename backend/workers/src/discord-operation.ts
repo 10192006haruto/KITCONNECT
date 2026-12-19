@@ -50,6 +50,11 @@ export function classifyDiscordOperation(
       };
     }
 
+    match = new RegExp(`^${channel}/messages/${id}$`).exec(path);
+    if (match) {
+      return { kind: "get_message", channelId: match[1], messageId: match[2] };
+    }
+
     match = new RegExp(
       `^/guilds/${id}/members/${id}$`,
     ).exec(path);
@@ -85,6 +90,13 @@ export function classifyDiscordOperation(
         channelId: match[1],
         messageId: match[2],
       };
+    }
+  }
+
+  if (method === "PATCH") {
+    match = new RegExp(`^${channel}/messages/${id}$`).exec(path);
+    if (match) {
+      return { kind: "edit_message", channelId: match[1], messageId: match[2] };
     }
   }
 

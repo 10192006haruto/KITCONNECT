@@ -63,6 +63,8 @@ export type DiscordChannelKind =
 export type DiscordChannelOperation =
   | "get_channel"
   | "list_messages"
+  | "get_message"
+  | "edit_message"
   | "send_message"
   | "create_thread"
   | "add_thread_member";
@@ -84,6 +86,8 @@ const channelPermissions: Readonly<
   project: [
     "get_channel",
     "list_messages",
+    "get_message",
+    "edit_message",
     "send_message",
     "create_thread",
   ],

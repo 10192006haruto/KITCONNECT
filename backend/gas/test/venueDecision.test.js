@@ -90,7 +90,7 @@ function harness(options = {}) {
   let locked = false;
   let failColumn = options.failColumn || "";
   let publishedMessage = options.publishedMessage;
-  let projectNotice;
+  const projectNotices = [];
   let threadCreated = false;
   let apiFailed = false;
   let responseLost = false;
@@ -283,10 +283,10 @@ function harness(options = {}) {
             if (threadCreated) { status = 400; code = 160004; }
             else { threadCreated = true; data = { id: projectMessage }; }
           } else if (payload.path.startsWith(`/channels/${projectMessage}/messages?`)) {
-            data = projectNotice ? [projectNotice] : [];
+            data = [...projectNotices].reverse();
           } else if (payload.path === `/channels/${projectMessage}/messages`) {
-            projectNotice = { id: sid(99), author: { id: otherId }, ...payload.payload };
-            data = projectNotice;
+            data = { id: sid(99 + projectNotices.length), author: { id: otherId }, ...payload.payload };
+            projectNotices.push(data);
           } else if (payload.path === `/channels/${projectMessage}`) {
             data = { id: projectMessage, parent_id: projectChannel };
           } else { throw new Error(`Unexpected request: ${payload.path}`); }
@@ -1224,6 +1224,9 @@ test("selects project copy independently and publishes one thread notice", () =>
   assert.ok(notice.payload.payload.content.includes("さあ、俺たちの本気を見せてやろうぜ！！！"));
   assert.ok(notice.payload.payload.content.includes("-# この企画を見届けるまで、BOTは眠れません。"));
   assert.equal(notice.payload.payload.nonce, `n${projectMessage}`);
+  const guide = h.calls.find(call => call.payload.payload?.nonce === `g${projectMessage}`);
+  assert.ok(guide.payload.payload.content.includes("!企画更新\n主催者：ふら"));
+  assert.ok(guide.payload.payload.content.includes("ステータス：参加者募集中"));
   assert.equal(values.length, 0);
   assert.equal(h.publish(), 0);
 });
@@ -1236,7 +1239,9 @@ test("recovers a lost project notice response without duplicate posts", () => {
   assert.deepEqual(h.ideas[1].slice(12, 14), [projectMessage, projectMessage]);
   assert.equal(h.publish(), 1);
   assert.equal(h.ideas[1][2], "PROJECT_CREATED");
-  assert.equal(h.calls.filter(call => call.payload.path === noticePath && call.payload.method === "POST").length, 1);
+  const notices = h.calls.filter(call => call.payload.path === noticePath && call.payload.method === "POST");
+  assert.equal(notices.filter(call => call.payload.payload.nonce === `n${projectMessage}`).length, 1);
+  assert.equal(notices.filter(call => call.payload.payload.nonce === `g${projectMessage}`).length, 1);
 });
 
 

@@ -331,5 +331,16 @@ function publishProject_(
       typeof item.content === "string" &&
       item.content.startsWith(projectNoticeLines.join("\n") + "\n"),
   );
+  postIdeaCheckMessage(
+    projectThreadId,
+    projectThreadId,
+    discord,
+    {
+      nonce: `g${projectThreadId}`,
+      content: projectUpdateGuide,
+      allowed_mentions: { parse: [] },
+    },
+    (item) => item.content === projectUpdateGuide,
+  );
   save("status", "PROJECT_CREATED");
 }
