@@ -201,6 +201,36 @@ describe("Allowed message payloads", () => {
 });
 
 describe("Announcement payload restrictions", () => {
+  const messages = [
+    "👀 おっ、なんか面白そうなアイデアが来たぞ！！ちょっとでも気になったら、一緒に話してみよ〜！",
+    "🌱 新しいアイデア爆誕！！面白そうじゃない？みんなで育てていこうぜ〜！",
+    "おっ、これ楽しそう！ちょっと話を聞いてみたい人も大歓迎だよ〜！",
+    "新しい挑戦の予感.........？",
+    "新しい一歩の予感.........？",
+    "これはwaiwaiの予感.........？",
+    "うおおおおおおおおお！！！新しいアイデアだああああああ！！！！！！！！！",
+    "【速報】KITHUBまた何か始める模様........？？？？",
+    "これは、もうやるしかないのでは？？？",
+  ];
+  const buttons = [
+    { label: "のぞいてみる！", emoji: "👀" },
+    { label: "ちょっと気になる！", emoji: "👀" },
+    { label: "混ざりたい！", emoji: "🙌" },
+    { label: "現場を見に行く", emoji: "👀" },
+    { label: "現場に急行する", emoji: "🧯" },
+    { label: "この波に乗る", emoji: "🏄" },
+    { label: "凸る！！！", emoji: "🏃" },
+  ];
+
+  it.each(messages.flatMap(content => buttons.map(button => ({ content, button }))))(
+    "accepts approved announcement and button: $button.label",
+    ({ content, button }) => {
+      const component = { ...announcement.components[0].components[0], label: button.label, emoji: { name: button.emoji } };
+      expect(isValidMessagePayload("idea", { ...announcement, content, components: [{ type: 1, components: [component] }] }, ideaId)).toBe(true);
+      expect(isValidMessagePayload("idea", { ...announcement, content, components: [{ type: 1, components: [{ ...component, emoji: { name: "🚫" } }] }] }, ideaId)).toBe(false);
+    },
+  );
+
   it.each([
     { content: "unexpected message" },
     { nonce: `p${ideaId}` },
@@ -251,6 +281,23 @@ describe("Announcement payload restrictions", () => {
 });
 
 describe("Discussion mention restrictions", () => {
+  const titles = [
+    "🫶 なんかwaiwaiしそうだぞーーー！！！",
+    "✊ おいおいおい！！！なんかいい案でてんじゃん！！！",
+    "📡 面白そうな電波を受信しました！！！",
+    "🎬 KITHUB、新エピソード開始！！！",
+    "🗒️ ここから始まる、KITHUBとしての１ページ",
+    "🌍 世界を変えるかもしれないアイデアを持ってきた！！！",
+    "⚡️ 退屈している暇はないぞ！！！",
+    "🚀 なんか始まりそうだぞーーー！！！",
+  ];
+
+  it.each(titles)("accepts new discussion title: %s", title => {
+    const content = `# ${title}\n\n@here <@${userId}>\n\n> アイデア本文`;
+    expect(isValidMessagePayload("discussion_thread", { ...discussion, content }, ideaId)).toBe(true);
+    expect(isValidMessagePayload("discussion_thread", { ...discussion, content: content + " @everyone" }, ideaId)).toBe(false);
+  });
+
   it.each([
     `${discussion.content} @everyone`,
     `${discussion.content} @here`,
@@ -346,4 +393,29 @@ describe("Officer and project payload restrictions", () => {
       }],
     }, ideaId)).toBe(false);
   });
+});
+
+for (const [kind, payload] of [["officer", officer], ["project", project]] as const) {
+  it(`allows ${kind} forwards only from the configured idea channel`, () => {
+    const reference = { type: 1, message_id: ideaId, channel_id: otherId };
+    expect(isValidMessagePayload(kind, { ...payload, message_reference: reference }, userId, otherId)).toBe(true);
+    for (const invalid of [{ ...reference, channel_id: userId }, { ...reference, message_id: userId }, { ...reference, type: 0 }, { ...reference, guild_id: userId }]) {
+      expect(isValidMessagePayload(kind, { ...payload, message_reference: invalid }, userId, otherId)).toBe(false);
+    }
+  });
+}
+
+it("accepts only approved project thread notices bound to the destination thread", () => {
+  const content = [
+    "# 🙌 一緒にやりたい人、大募集！！！", "",
+    "- 参加してみたい！", "- 企画を手伝いたい！", "- これなら教えられるぞ！", "- もっと面白いこと思いついた！", "",
+    "どんな関わり方でも大歓迎！！！", "", "## 🏁 開催に向けて準備しよう！", "",
+    "- [ ] 主催者を決める", "- [ ] 開催日時を決める", "- [ ] 開催内容を決める", "- [ ] 仲間を集める", "- [ ] waiwaiする！！！", "",
+    "みんなでwaiwaiしながら、企画を育てていこうぜ！！！", "", "-# なお、BOTは開催日を楽しみに待っています。",
+  ].join("\n");
+  const payload = { ...common, content, nonce: `n${ideaId}` };
+  expect(isValidMessagePayload("project_thread", payload, ideaId)).toBe(true);
+  expect(isValidMessagePayload("project_thread", payload, otherId)).toBe(false);
+  expect(isValidMessagePayload("project_thread", { ...payload, content: content + "@everyone" }, ideaId)).toBe(false);
+  expect(isValidMessagePayload("project_thread", { ...payload, allowed_mentions: { parse: ["everyone"] } }, ideaId)).toBe(false);
 });

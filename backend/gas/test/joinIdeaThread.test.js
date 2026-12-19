@@ -86,6 +86,7 @@ test("accepts a signed button payload and returns its thread link", () => {
   const result = receive();
   assert.equal(result.success, true);
   assert.equal(result.thread_url, `https://discord.com/channels/${guildId}/${threadId}`);
+  assert.equal(result.message, `[💬 議論用スレッドに参加する](${result.thread_url})`);
   assert.equal(calls.length, 2);
 });
 

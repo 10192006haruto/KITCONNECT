@@ -12,15 +12,15 @@ function prepareOfficerDiscussion(ideas, idea, record, discussionId, discord) {
   const discussionUrl =
     `https://discord.com/channels/${discord.guildId}/${discussionId}`;
 
-  const sourceLine = `元の投稿 <${sourceUrl}>`;
+  const sourceLine = `[🔗 元のアイデアを見る](${sourceUrl})`;
 
   let messageId = record.officerMessageId;
 
   if (!messageId) {
     const content = buildIdeaCheckMessageContent(
       `## 開催準備の確認\n**${title.replace(/@/g, "@\u200B")}**`,
-      (idea.content || title).replace(/@/g, "@\u200B"),
-      `議論用スレッド <${discussionUrl}>\n${sourceLine}`,
+      idea.poll ? (idea.content || title).replace(/@/g, "@\u200B") : "元のアイデアを転送しました。",
+      idea.poll ? `[💬 議論用スレッドを見る](${discussionUrl})\n${sourceLine}` : `[💬 議論用スレッドを見る](${discussionUrl})`,
     );
 
     const message = postIdeaCheckMessage(
@@ -30,11 +30,16 @@ function prepareOfficerDiscussion(ideas, idea, record, discussionId, discord) {
       {
         nonce: `o${idea.id}`,
         content,
+        ...(idea.poll ? {} : { message_reference: { type: 1, message_id: idea.id, channel_id: discord.channelId } }),
         allowed_mentions: { parse: [] },
       },
       item =>
         item.content?.startsWith("## 開催準備の確認\n") &&
-        item.content.endsWith(sourceLine),
+        ((item.message_reference?.type === 1 &&
+          item.message_reference.message_id === idea.id &&
+          item.message_reference.channel_id === discord.channelId) ||
+          item.content.endsWith(sourceLine) ||
+          item.content.endsWith(`元の投稿 <${sourceUrl}>`)),
     );
 
     messageId = saveIdeaCheckArtifact(
