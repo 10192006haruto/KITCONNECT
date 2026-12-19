@@ -851,9 +851,11 @@ for (const [action, expected] of [["venue_required", "会場：調整中"], ["ve
     assert.match(posts[0].payload.payload.content, new RegExp(expected));
     const payload = posts[0].payload.payload;
     assert.equal(Object.hasOwn(payload, "message_reference"), false);
-    assert.ok(payload.content.includes("\n> 体験会を開きたい\n"));
+    assert.ok(payload.content.includes(
+      `\n> 体験会を開きたい\n\n## 💬 [元の話し合いを見る](https://discord.com/channels/${guildId}/${ideaId})\n\n`
+    ));
     assert.ok(payload.content.endsWith(
-      `[🔗 元のアイデアを見る](https://discord.com/channels/${guildId}/${sid(11)}/${ideaId})`
+      `## 🔗 [元のアイデアを見る](https://discord.com/channels/${guildId}/${sid(11)}/${ideaId})`
     ));
     assert.ok(payload.content.length <= 2000);
     assert.deepEqual(payload.allowed_mentions, { parse: [] });
@@ -1261,7 +1263,7 @@ test("quotes poll ideas in project publications without forwarding", () => {
   assert.equal(Object.hasOwn(payload, "message_reference"), false);
   assert.ok(payload.content.includes("> 体験会を開きたい\n> みんなで交流したい"));
   assert.ok(payload.content.endsWith(
-    `[🔗 元のアイデアを見る](https://discord.com/channels/${guildId}/${sid(11)}/${ideaId})`
+    `## 🔗 [元のアイデアを見る](https://discord.com/channels/${guildId}/${sid(11)}/${ideaId})`
   ));
 });
 
@@ -1291,7 +1293,7 @@ test("truncates long project quotes while preserving links and suppressing menti
   assert.deepEqual(payload.allowed_mentions, { parse: [] });
   assert.equal(Object.hasOwn(payload, "message_reference"), false);
   assert.ok(payload.content.endsWith(
-    `[🔗 元のアイデアを見る](https://discord.com/channels/${guildId}/${sid(11)}/${ideaId})`
+    `## 🔗 [元のアイデアを見る](https://discord.com/channels/${guildId}/${sid(11)}/${ideaId})`
   ));
 });
 

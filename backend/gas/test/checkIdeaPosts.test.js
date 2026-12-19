@@ -444,7 +444,7 @@ test("fits mention-heavy excerpts in the initial notice while keeping the source
   assert.equal(h.run().length, 1);
   const notice = h.entries.get(ideaId)[0].content;
   assert.ok(notice.includes("…\n"));
-  assert.ok(notice.endsWith(`[🔗 元のアイデアを見る](https://discord.com/channels/${guildId}/${ideaChannel}/${ideaId})`));
+  assert.ok(notice.endsWith(`## 🔗 [元のアイデアを見る](https://discord.com/channels/${guildId}/${ideaChannel}/${ideaId})`));
   assert.equal(h.checkpoint(), replyId);
 });
 
@@ -746,8 +746,9 @@ test("renders the new officer announcement design", () => {
     "",
     "## 🔗 関連リンク",
     "",
-    `- [💬 やってみよう！](https://discord.com/channels/${guildId}/${projectChannel})`,
-    `- [📨 元のアイデア投稿](https://discord.com/channels/${guildId}/${ideaChannel}/${ideaId})`,
+    `## 💬 [やってみよう！](https://discord.com/channels/${guildId}/${projectChannel})`,
+    "",
+    `## 📨 [元のアイデア投稿](https://discord.com/channels/${guildId}/${ideaChannel}/${ideaId})`,
     "",
     "> 技術交流会",
     "",

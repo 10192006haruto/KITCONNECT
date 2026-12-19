@@ -41,8 +41,9 @@ function prepareOfficerDiscussion(ideas, idea, record, discord) {
       "",
       "## 🔗 関連リンク",
       "",
-      `- [💬 やってみよう！](${projectUrl})`,
-      `- [📨 元のアイデア投稿](${sourceUrl})`,
+      `## 💬 [やってみよう！](${projectUrl})`,
+      "",
+      `## 📨 [元のアイデア投稿](${sourceUrl})`,
       "",
     ].join("\n");
 
@@ -101,9 +102,9 @@ function prepareOfficerDiscussion(ideas, idea, record, discord) {
 
         const current =
           content.startsWith("# 📣 KITHUB、新企画の予感！！！\n") &&
-          content.includes(
-            `\n- [📨 元のアイデア投稿](${sourceUrl})\n`,
-          );
+          (content.includes(`\n## 📨 [元のアイデア投稿](${sourceUrl})\n`) ||
+            content.includes(`\n- 📨 [元のアイデア投稿](${sourceUrl})\n`) ||
+            content.includes(`\n- [📨 元のアイデア投稿](${sourceUrl})\n`));
 
         return (
           (legacy || current) &&

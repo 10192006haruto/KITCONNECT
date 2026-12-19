@@ -100,7 +100,8 @@ function postIdeaCheckInitialNotice(idea, threadId, discord) {
   const subtitle = initialNoticeSubtitles[Math.floor(Math.random() * initialNoticeSubtitles.length)];
   const thought = initialNoticeThoughts[Math.floor(Math.random() * initialNoticeThoughts.length)];
   const sourceUrl = `https://discord.com/channels/${discord.guildId}/${discord.channelId}/${idea.id}`;
-  const sourceLine = `[🔗 元のアイデアを見る](${sourceUrl})`;
+  const sourceLine = `🔗 [元のアイデアを見る](${sourceUrl})`;
+  const legacySourceLine = `[🔗 元のアイデアを見る](${sourceUrl})`;
   const summary = ((idea.content || "").trim() || "詳しくは元の投稿をご覧ください。")
     .replace(/@/g, "@\u200B")
     .split(/\r\n|\r|\n/)
@@ -137,7 +138,7 @@ function postIdeaCheckInitialNotice(idea, threadId, discord) {
     "",
     `-# ${thought}`,
     "",
-    sourceLine,
+    `## ${sourceLine}`,
   ].join("\n");
   return postIdeaCheckMessage(
     threadId,
@@ -153,7 +154,7 @@ function postIdeaCheckInitialNotice(idea, threadId, discord) {
       ((message.content.startsWith("## 議論をはじめよう\n") &&
         message.content.endsWith(`元の投稿 <${sourceUrl}>`)) ||
         (initialNoticeTitles.some(title => message.content.startsWith(`# ${title}\n`)) &&
-          message.content.endsWith(sourceLine))),
+          (message.content.endsWith(sourceLine) || message.content.endsWith(legacySourceLine)))),
   );
 }
 
