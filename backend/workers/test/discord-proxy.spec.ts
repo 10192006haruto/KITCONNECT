@@ -750,6 +750,224 @@ describe("Discord proxy authorization", () => {
     expect(options?.body).toBe(JSON.stringify(payload));
   });
 
+  describe("Officer UI migration through proxy", () => {
+    const currentOfficer = {
+      ...officerPayload,
+      content: [
+        "# 📣 KITHUB、新企画の予感！！！",
+        "",
+        "## 💡 【技術交流会】",
+        "",
+        `- 👤 提案者：<@${userId}>`,
+        `- [💬 やってみよう！](https://discord.com/channels/${guildId}/${projectId})`,
+        `- [📨 元のアイデア投稿](https://discord.com/channels/${guildId}/${channelId}/${messageId})`,
+        "",
+        "> 技術交流会",
+      ].join("\n"),
+    };
+
+    const currentVenue = {
+      ...venuePayload,
+      content: [
+        "# 🏫 会場はどうする？",
+        "",
+        "企画を実現するための第一歩！",
+        "",
+        "今回の企画では、会場を借りる必要はある？",
+        "",
+        "- 🏫 会場を借りる：会場の確保・調整が必要な企画",
+        "- 🌐 会場を借りない：会場の確保・調整が不要な企画",
+        "",
+        "ボタンを押して、次のステップに進もう！",
+      ].join("\n"),
+      components: [{
+        type: 1,
+        components: [
+          {
+            ...venuePayload.components[0].components[0],
+            label: "借りる！",
+          },
+          {
+            ...venuePayload.components[0].components[1],
+            label: "借りない！",
+          },
+        ],
+      }],
+    };
+
+    const officerTarget = `/channels/${officerId}`;
+
+    it.each([
+      {
+        name: "current officer notice",
+        target: officerTarget,
+        lookups: [officerChannel],
+        lookupPaths: [officerTarget],
+        payload: currentOfficer,
+      },
+      {
+        name: "current venue buttons",
+        target: thread,
+        lookups: [officerThread, bot],
+        lookupPaths: [thread, "/users/@me"],
+        payload: currentVenue,
+      },
+    ])("forwards valid $name", async ({
+      target, lookups, lookupPaths, payload,
+    }) => {
+      const upstream = mockLookups(lookups);
+
+      upstream.mockResolvedValueOnce(
+        Response.json({ id: messageId }),
+      );
+
+      const result = await send({
+        method: "POST",
+        path: `${target}/messages`,
+        payload,
+      });
+
+      expect(result.status).toBe(200);
+
+      expect(await result.json()).toMatchObject({
+        status: 200,
+        data: { id: messageId },
+      });
+
+      expect(upstream).toHaveBeenCalledTimes(
+        lookupPaths.length + 1,
+      );
+
+      lookupPaths.forEach((path, index) => {
+        const [url, options] = upstream.mock.calls[index];
+
+        expect(url).toBe(`${api}${path}`);
+        expect(options?.method).toBe("GET");
+        expect(options?.body).toBeUndefined();
+      });
+
+      const [url, options] =
+        upstream.mock.calls[lookupPaths.length];
+
+      expect(url).toBe(`${api}${target}/messages`);
+      expect(options?.method).toBe("POST");
+      expect(options?.body).toBe(JSON.stringify(payload));
+    });
+
+    it.each([
+      {
+        name: "unexpected heading",
+        payload: {
+          ...currentOfficer,
+          content: "unexpected",
+        },
+      },
+      {
+        name: "unauthorized mentions",
+        payload: {
+          ...currentOfficer,
+          allowed_mentions: { parse: ["everyone"] },
+        },
+      },
+      {
+        name: "extra payload fields",
+        payload: {
+          ...currentOfficer,
+          embeds: [],
+        },
+      },
+    ])("blocks officer $name before POST", async ({ payload }) => {
+      const upstream = mockLookups([officerChannel]);
+
+      const result = await send({
+        method: "POST",
+        path: `${officerTarget}/messages`,
+        payload,
+      });
+
+      expect(result.status).toBeGreaterThanOrEqual(400);
+      expect(result.status).toBeLessThan(500);
+
+      expectOnlyLookups(upstream, [officerTarget]);
+    });
+
+    it.each([
+      {
+        name: "legacy content with current buttons",
+        payload: {
+          ...venuePayload,
+          components: currentVenue.components,
+        },
+      },
+      {
+        name: "current content with legacy buttons",
+        payload: {
+          ...currentVenue,
+          components: venuePayload.components,
+        },
+      },
+      {
+        name: "modified content",
+        payload: {
+          ...currentVenue,
+          content: currentVenue.content + "!",
+        },
+      },
+      {
+        name: "unauthorized mentions",
+        payload: {
+          ...currentVenue,
+          allowed_mentions: { parse: ["everyone"] },
+        },
+      },
+      {
+        name: "incorrect button ID",
+        payload: {
+          ...currentVenue,
+          components: [{
+            type: 1,
+            components: [
+              {
+                ...currentVenue.components[0].components[0],
+                custom_id: `venue_required:${otherId}`,
+              },
+              currentVenue.components[0].components[1],
+            ],
+          }],
+        },
+      },
+      {
+        name: "incorrect button style",
+        payload: {
+          ...currentVenue,
+          components: [{
+            type: 1,
+            components: [
+              {
+                ...currentVenue.components[0].components[0],
+                style: 4,
+              },
+              currentVenue.components[0].components[1],
+            ],
+          }],
+        },
+      },
+    ])("blocks venue $name before POST", async ({ payload }) => {
+      const upstream = mockLookups([officerThread, bot]);
+
+      const result = await send({
+        method: "POST",
+        path: `${thread}/messages`,
+        payload,
+      });
+
+      expect(result.status).toBeGreaterThanOrEqual(400);
+      expect(result.status).toBeLessThan(500);
+
+      expectOnlyLookups(upstream, [thread, "/users/@me"]);
+    });
+  });
+
   it("allows recovery of an existing discussion thread",
     async () => {
       const upstream = mockLookups([discussionThread, bot]);

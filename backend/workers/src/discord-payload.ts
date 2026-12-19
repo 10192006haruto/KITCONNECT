@@ -184,20 +184,34 @@ export function hasInterestButton(
 export function hasVenueButtons(
   value: unknown,
   ideaId: string,
+  design: "legacy" | "current" = "legacy",
 ): boolean {
   return hasExpectedButtons(value, [
     {
-      label: "会場を借りる",
+      label: design === "current" ? "借りる！" : "会場を借りる",
       style: 3,
       customId: `venue_required:${ideaId}`,
     },
     {
-      label: "会場を借りない",
+      label: design === "current" ? "借りない！" : "会場を借りない",
       style: 2,
       customId: `venue_not_required:${ideaId}`,
     },
   ]);
 }
+
+const currentVenueContent = [
+  "# 🏫 会場はどうする？",
+  "",
+  "企画を実現するための第一歩！",
+  "",
+  "今回の企画では、会場を借りる必要はある？",
+  "",
+  "- 🏫 会場を借りる：会場の確保・調整が必要な企画",
+  "- 🌐 会場を借りない：会場の確保・調整が不要な企画",
+  "",
+  "ボタンを押して、次のステップに進もう！",
+].join("\n");
 
 const commonMessageKeys = [
   "content",
@@ -258,7 +272,10 @@ export function isValidMessagePayload(
 
       return ideaId !== null &&
         hasExactKeys(payload, commonMessageKeys) &&
-        content.startsWith("## 開催準備の確認\n") &&
+        (
+          content.startsWith("## 開催準備の確認\n") ||
+          content.startsWith("# 📣 KITHUB、新企画の予感！！！\n")
+        ) &&
         hasNoMentions(payload.allowed_mentions);
     }
 
@@ -270,9 +287,17 @@ export function isValidMessagePayload(
           ...commonMessageKeys,
           "components",
         ]) &&
-        content === "会場を借りる必要がありますか？" &&
         hasNoMentions(payload.allowed_mentions) &&
-        hasVenueButtons(payload.components, ideaId);
+        (
+          (
+            content === "会場を借りる必要がありますか？" &&
+            hasVenueButtons(payload.components, ideaId, "legacy")
+          ) ||
+          (
+            content === currentVenueContent &&
+            hasVenueButtons(payload.components, ideaId, "current")
+          )
+        );
     }
 
     case "project": {

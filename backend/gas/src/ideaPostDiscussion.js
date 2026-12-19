@@ -58,7 +58,6 @@ function prepareIdeaCheckDiscussions(ideas, candidates, settings) {
       ideas,
       idea,
       record,
-      threadId,
       discord,
     );
   }
