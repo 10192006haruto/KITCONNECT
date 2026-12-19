@@ -270,16 +270,11 @@ function publishProject_(
           projectPublicationTitles.some((title) =>
             item.content.startsWith(`# ${title}\n`),
           )) &&
-        (item.message_reference != null
-          ? (
-              item.message_reference.type === 1 &&
-              item.message_reference.message_id === ideaId &&
-              item.message_reference.channel_id === channelId
-            )
-          : (
-              item.content.endsWith(sourceLine) ||
-              item.content.endsWith(`元の投稿 <${sourceUrl}>`)
-            )),
+        ((item.message_reference?.type === 1 &&
+          item.message_reference.message_id === ideaId &&
+          item.message_reference.channel_id === channelId) ||
+          item.content.endsWith(sourceLine) ||
+          item.content.endsWith(`元の投稿 <${sourceUrl}>`)),
     );
     messageId = readIdeaCheckId(message.id, "企画公開投稿ID");
     save("project_message_id", messageId);
