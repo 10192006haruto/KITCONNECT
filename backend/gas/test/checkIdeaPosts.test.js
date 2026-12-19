@@ -264,15 +264,7 @@ function harness({
           body.content.startsWith("# 📣 KITHUB、新企画の予感！！！\n"),
         );
 
-        if (ideaPoll) {
-          assert.equal(body.message_reference, undefined);
-        } else {
-          assert.deepEqual(body.message_reference, {
-            type: 1,
-            message_id: ideaId,
-            channel_id: ideaChannel,
-          });
-        }
+        assert.equal(body.message_reference, undefined);
         assert.ok(body.content.length <= 2000);
 
         officerCounts.message++;
@@ -757,7 +749,7 @@ test("renders the new officer announcement design", () => {
     `- [💬 やってみよう！](https://discord.com/channels/${guildId}/${projectChannel})`,
     `- [📨 元のアイデア投稿](https://discord.com/channels/${guildId}/${ideaChannel}/${ideaId})`,
     "",
-    "元のアイデアを転送しました。",
+    "> 技術交流会",
     "",
     "## 🚀 アイデアを実現しよう！",
     "",
@@ -1082,7 +1074,7 @@ test("quotes poll ideas without forwarding", () => {
   assert.deepEqual(posted.allowed_mentions, { parse: [] });
 });
 
-test("forwards normal ideas without duplicating the quote", () => {
+test("quotes normal ideas without forwarding", () => {
   const h = harness({
     ideaContent: "技術交流会\n参加者募集",
   });
@@ -1091,15 +1083,13 @@ test("forwards normal ideas without duplicating the quote", () => {
 
   const posted = h.entries.get(officerChannel)[0];
 
-  assert.deepEqual(posted.message_reference, {
-    type: 1,
-    message_id: ideaId,
-    channel_id: ideaChannel,
-  });
+  assert.equal(posted.message_reference, undefined);
   assert.ok(posted.content.includes(
+    "> 技術交流会\n> 参加者募集",
+  ));
+  assert.ok(!posted.content.includes(
     "元のアイデアを転送しました。",
   ));
-  assert.ok(!posted.content.includes("> 参加者募集"));
   assert.deepEqual(posted.allowed_mentions, { parse: [] });
 });
 
@@ -1130,7 +1120,13 @@ for (const design of [
       ].join("\n");
     }
 
-    if (design.endsWith("-link")) {
+    if (design.endsWith("-forward")) {
+      existing.message_reference = {
+        type: 1,
+        message_id: ideaId,
+        channel_id: ideaChannel,
+      };
+    } else {
       delete existing.message_reference;
     }
 

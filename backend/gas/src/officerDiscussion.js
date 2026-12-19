@@ -58,14 +58,10 @@ function prepareOfficerDiscussion(ideas, idea, record, discord) {
     const quoteBudget =
       2000 - before.length - after.length - 2;
 
-    const shouldForward = !idea.poll;
-
-    const excerpt = shouldForward
-      ? "元のアイデアを転送しました。"
-      : buildOfficerQuote(
-          idea.content || title,
-          quoteBudget,
-        );
+    const excerpt = buildOfficerQuote(
+      idea.content || title,
+      quoteBudget,
+    );
 
     const content = [before, excerpt, after].join("\n");
 
@@ -80,15 +76,6 @@ function prepareOfficerDiscussion(ideas, idea, record, discord) {
       {
         nonce: `o${idea.id}`,
         content,
-        ...(shouldForward
-          ? {
-              message_reference: {
-                type: 1,
-                message_id: idea.id,
-                channel_id: discord.channelId,
-              },
-            }
-          : {}),
         allowed_mentions: { parse: [] },
       },
       item => {
