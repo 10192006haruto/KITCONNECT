@@ -237,6 +237,17 @@ npx wrangler deploy --dry-run --keep-vars
 npm run deploy -- --keep-vars
 ```
 
+### はぶぽむのスタンプ演出（任意）
+
+開発用Discordサーバーに登録したスタンプのIDを、対応する開発用Workerの環境変数として設定する。
+
+- `DISCORD_IDEA_STICKER_IDS`：クラッカー、爆誕、ピコーンなど、アイデア投稿時に利用するスタンプIDをカンマ区切りで設定する。
+- `DISCORD_PROJECT_STICKER_IDS`：「企画誕生！」のくす玉とロケットのスタンプIDをカンマ区切りで設定する。従来の単一設定 `DISCORD_PROJECT_STICKER_ID` も利用可能。
+
+IDは対象サーバーのスタンプを [List Guild Stickers](https://docs.discord.com/developers/resources/sticker#list-guild-stickers) で取得できる。これらは任意の環境変数で、未設定の場合は従来の投稿を送信する。開発用と本番用のスタンプIDは分ける。
+
+Workerは認可・ペイロード検証に成功したアイデア返信と企画公開投稿のそれぞれに、対応する候補から1種類をランダムで付ける。既存の案内と同じ投稿に添付する。Discordがスタンプ付き投稿を明確に拒否した場合は、スタンプを外して投稿を継続する。
+
 デプロイされたURLへHTTPリクエストを送信し、正常な応答を確認する。
 
 ルートURLの正常応答だけでは、

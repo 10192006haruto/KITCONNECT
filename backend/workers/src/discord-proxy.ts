@@ -10,6 +10,7 @@ import {
 
 import type {
   DiscordAuthorizationEnv,
+  DiscordChannelKind,
 } from "./discord-authorization";
 
 import {
@@ -34,6 +35,9 @@ interface DiscordProxyEnv extends DiscordAuthorizationEnv {
   GAS_TO_WORKER_SECRET?: string;
   WORKER_GAS_SHARED_SECRET?: string;
   DISCORD_BOT_TOKEN?: string;
+  DISCORD_IDEA_STICKER_IDS?: string;
+  DISCORD_PROJECT_STICKER_IDS?: string;
+  DISCORD_PROJECT_STICKER_ID?: string;
 }
 
 type DiscordRequest = {
@@ -280,11 +284,30 @@ export async function handleDiscordRequest(
       return discordResponse(channelResult);
     }
 
-    return discordResponse(
-      await requestDiscordApi(
-        token, method, path, payload, signal,
-      ),
+    const stickerId = target.kind === "send_message"
+      ? selectCelebrationSticker(kind, env)
+      : undefined;
+    const result = await requestDiscordApi(
+      token, method, path,
+      stickerId ? { ...payload, sticker_ids: [stickerId] } : payload,
+      signal,
     );
+
+    // A definite client-side sticker rejection must not prevent the idea or
+    // project itself from being published. Do not retry on uncertain failures.
+    if (stickerId && (result.status === 400 ||
+      (result.status === 404 && result.code === 10060))) {
+      console.warn(JSON.stringify({
+        event: "celebration_sticker_rejected",
+        status: result.status,
+        discord_code: result.code,
+      }));
+      return discordResponse(
+        await requestDiscordApi(token, method, path, payload, signal),
+      );
+    }
+
+    return discordResponse(result);
   } catch {
     logDiscordDenial(
       "discord_proxy", target.kind,
@@ -292,6 +315,28 @@ export async function handleDiscordRequest(
     );
     return jsonError("discord_request_failed", 502);
   }
+}
+
+function selectCelebrationSticker(
+  kind: DiscordChannelKind,
+  env: DiscordProxyEnv,
+): string | undefined {
+  let configuredIds: string | undefined;
+  if (kind === "idea") {
+    configuredIds = env.DISCORD_IDEA_STICKER_IDS;
+  } else if (kind === "project") {
+    configuredIds = env.DISCORD_PROJECT_STICKER_IDS || env.DISCORD_PROJECT_STICKER_ID;
+  } else {
+    return undefined;
+  }
+
+  const ids = [...new Set(
+    (configuredIds ?? "")
+      .split(",")
+      .map(id => id.trim())
+      .filter(isDiscordId),
+  )];
+  return ids.length > 0 ? ids[Math.floor(Math.random() * ids.length)] : undefined;
 }
 
 function isAuthorized(
