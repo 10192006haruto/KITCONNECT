@@ -80,6 +80,18 @@ export function hasSafeReplyMentions(
     value.replied_user === false;
 }
 
+// Keep the approved titles in sync with GAS ideaPostDiscussion.js.
+const initialNoticeTitles = [
+  "🫶 なんかwaiwaiしそうだぞーーー！！！",
+  "✊ おいおいおい！！！なんかいい案でてんじゃん！！！",
+  "📡 面白そうな電波を受信しました！！！",
+  "🎬 KITHUB、新エピソード開始！！！",
+  "🗒️ ここから始まる、KITHUBとしての１ページ",
+  "🌍 世界を変えるかもしれないアイデアを持ってきた！！！",
+  "⚡️ 退屈している暇はないぞ！！！",
+  "🚀 なんか始まりそうだぞーーー！！！",
+];
+
 export function hasDiscussionMentions(
   value: unknown,
   content: string,
@@ -122,10 +134,34 @@ export function hasValidMessageReference(
     value.fail_if_not_exists === true;
 }
 
+// Keep these approved variants in sync with GAS ideaPostDiscussion.js.
+const interestMessages = [
+  "👀 おっ、なんか面白そうなアイデアが来たぞ！！ちょっとでも気になったら、一緒に話してみよ〜！",
+  "🌱 新しいアイデア爆誕！！面白そうじゃない？みんなで育てていこうぜ〜！",
+  "おっ、これ楽しそう！ちょっと話を聞いてみたい人も大歓迎だよ〜！",
+  "新しい挑戦の予感.........？",
+  "新しい一歩の予感.........？",
+  "これはwaiwaiの予感.........？",
+  "うおおおおおおおおお！！！新しいアイデアだああああああ！！！！！！！！！",
+  "【速報】KITHUBまた何か始める模様........？？？？",
+  "これは、もうやるしかないのでは？？？",
+];
+
+const interestButtons = [
+  { label: "のぞいてみる！", emoji: "👀" },
+  { label: "ちょっと気になる！", emoji: "👀" },
+  { label: "混ざりたい！", emoji: "🙌" },
+  { label: "現場を見に行く", emoji: "👀" },
+  { label: "現場に急行する", emoji: "🧯" },
+  { label: "この波に乗る", emoji: "🏄" },
+  { label: "凸る！！！", emoji: "🏃" },
+];
+
 interface ExpectedButton {
   label: string;
   style: number;
   customId: string;
+  emoji?: string;
 }
 
 function hasExpectedButtons(
@@ -160,11 +196,15 @@ function hasExpectedButtons(
         "style",
         "label",
         "custom_id",
+        ...(spec.emoji ? ["emoji"] : []),
       ]) &&
       button.type === 2 &&
       button.style === spec.style &&
       button.label === spec.label &&
-      button.custom_id === spec.customId;
+      button.custom_id === spec.customId &&
+      (!spec.emoji || (isRecord(button.emoji) &&
+        hasExactKeys(button.emoji, ["name"]) &&
+        button.emoji.name === spec.emoji));
   });
 }
 
@@ -172,13 +212,9 @@ export function hasInterestButton(
   value: unknown,
   ideaId: string,
 ): boolean {
-  return hasExpectedButtons(value, [
-    {
-      label: "気になる",
-      style: 1,
-      customId: `interest:${ideaId}`,
-    },
-  ]);
+  return [{ label: "気になる" }, ...interestButtons].some(button =>
+    hasExpectedButtons(value, [{ ...button, style: 1, customId: `interest:${ideaId}` }]),
+  );
 }
 
 export function hasVenueButtons(
@@ -220,10 +256,21 @@ const commonMessageKeys = [
   "allowed_mentions",
 ] as const;
 
+function hasValidForwardPayload(payload: Record<string, unknown>, ideaId: string, ideaChannelId?: string): boolean {
+  if (hasExactKeys(payload, commonMessageKeys)) return true;
+  const reference = payload.message_reference;
+  return isDiscordId(ideaChannelId) &&
+    hasExactKeys(payload, [...commonMessageKeys, "message_reference"]) &&
+    isRecord(reference) &&
+    hasExactKeys(reference, ["type", "message_id", "channel_id"]) &&
+    reference.type === 1 && reference.message_id === ideaId && reference.channel_id === ideaChannelId;
+}
+
 export function isValidMessagePayload(
   kind: import("./discord-authorization").DiscordChannelKind,
   payload: unknown,
   channelId: string,
+  ideaChannelId?: string,
 ): boolean {
   if (
     !isRecord(payload) ||
@@ -245,7 +292,8 @@ export function isValidMessagePayload(
           "message_reference",
           "components",
         ]) &&
-        content === "興味がある人は、ぜひ一緒に話しましょう！" &&
+        (content === "興味がある人は、ぜひ一緒に話しましょう！" ||
+          interestMessages.includes(content)) &&
         hasSafeReplyMentions(payload.allowed_mentions) &&
         hasValidMessageReference(
           payload.message_reference,
@@ -260,7 +308,8 @@ export function isValidMessagePayload(
       return ideaId !== null &&
         ideaId === channelId &&
         hasExactKeys(payload, commonMessageKeys) &&
-        content.startsWith("## 議論をはじめよう\n") &&
+        (content.startsWith("## 議論をはじめよう\n") ||
+          initialNoticeTitles.some(title => content.startsWith(`# ${title}\n`))) &&
         hasDiscussionMentions(
           payload.allowed_mentions,
           content,
@@ -271,7 +320,7 @@ export function isValidMessagePayload(
       const ideaId = readNonceIdeaId(payload.nonce, "o");
 
       return ideaId !== null &&
-        hasExactKeys(payload, commonMessageKeys) &&
+        hasValidForwardPayload(payload, ideaId, ideaChannelId) &&
         (
           content.startsWith("## 開催準備の確認\n") ||
           content.startsWith("# 📣 KITHUB、新企画の予感！！！\n")
@@ -304,7 +353,7 @@ export function isValidMessagePayload(
       const ideaId = readNonceIdeaId(payload.nonce, "p");
 
       return ideaId !== null &&
-        hasExactKeys(payload, commonMessageKeys) &&
+        hasValidForwardPayload(payload, ideaId, ideaChannelId) &&
         content.startsWith("## 企画下書き\n") &&
         hasNoMentions(payload.allowed_mentions);
     }

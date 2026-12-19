@@ -201,6 +201,36 @@ describe("Allowed message payloads", () => {
 });
 
 describe("Announcement payload restrictions", () => {
+  const messages = [
+    "👀 おっ、なんか面白そうなアイデアが来たぞ！！ちょっとでも気になったら、一緒に話してみよ〜！",
+    "🌱 新しいアイデア爆誕！！面白そうじゃない？みんなで育てていこうぜ〜！",
+    "おっ、これ楽しそう！ちょっと話を聞いてみたい人も大歓迎だよ〜！",
+    "新しい挑戦の予感.........？",
+    "新しい一歩の予感.........？",
+    "これはwaiwaiの予感.........？",
+    "うおおおおおおおおお！！！新しいアイデアだああああああ！！！！！！！！！",
+    "【速報】KITHUBまた何か始める模様........？？？？",
+    "これは、もうやるしかないのでは？？？",
+  ];
+  const buttons = [
+    { label: "のぞいてみる！", emoji: "👀" },
+    { label: "ちょっと気になる！", emoji: "👀" },
+    { label: "混ざりたい！", emoji: "🙌" },
+    { label: "現場を見に行く", emoji: "👀" },
+    { label: "現場に急行する", emoji: "🧯" },
+    { label: "この波に乗る", emoji: "🏄" },
+    { label: "凸る！！！", emoji: "🏃" },
+  ];
+
+  it.each(messages.flatMap(content => buttons.map(button => ({ content, button }))))(
+    "accepts approved announcement and button: $button.label",
+    ({ content, button }) => {
+      const component = { ...announcement.components[0].components[0], label: button.label, emoji: { name: button.emoji } };
+      expect(isValidMessagePayload("idea", { ...announcement, content, components: [{ type: 1, components: [component] }] }, ideaId)).toBe(true);
+      expect(isValidMessagePayload("idea", { ...announcement, content, components: [{ type: 1, components: [{ ...component, emoji: { name: "🚫" } }] }] }, ideaId)).toBe(false);
+    },
+  );
+
   it.each([
     { content: "unexpected message" },
     { nonce: `p${ideaId}` },
@@ -251,6 +281,23 @@ describe("Announcement payload restrictions", () => {
 });
 
 describe("Discussion mention restrictions", () => {
+  const titles = [
+    "🫶 なんかwaiwaiしそうだぞーーー！！！",
+    "✊ おいおいおい！！！なんかいい案でてんじゃん！！！",
+    "📡 面白そうな電波を受信しました！！！",
+    "🎬 KITHUB、新エピソード開始！！！",
+    "🗒️ ここから始まる、KITHUBとしての１ページ",
+    "🌍 世界を変えるかもしれないアイデアを持ってきた！！！",
+    "⚡️ 退屈している暇はないぞ！！！",
+    "🚀 なんか始まりそうだぞーーー！！！",
+  ];
+
+  it.each(titles)("accepts new discussion title: %s", title => {
+    const content = `# ${title}\n\n@here <@${userId}>\n\n> アイデア本文`;
+    expect(isValidMessagePayload("discussion_thread", { ...discussion, content }, ideaId)).toBe(true);
+    expect(isValidMessagePayload("discussion_thread", { ...discussion, content: content + " @everyone" }, ideaId)).toBe(false);
+  });
+
   it.each([
     `${discussion.content} @everyone`,
     `${discussion.content} @here`,
@@ -498,5 +545,88 @@ describe("Officer UI migration payload restrictions", () => {
         ],
       }],
     }, ideaId)).toBe(false);
+  });
+});
+
+for (const [kind, payload] of [["officer", officer], ["project", project]] as const) {
+  it(`allows ${kind} forwards only from the configured idea channel`, () => {
+    const reference = { type: 1, message_id: ideaId, channel_id: otherId };
+    expect(isValidMessagePayload(kind, { ...payload, message_reference: reference }, userId, otherId)).toBe(true);
+    for (const invalid of [{ ...reference, channel_id: userId }, { ...reference, message_id: userId }, { ...reference, type: 0 }, { ...reference, guild_id: userId }]) {
+      expect(isValidMessagePayload(kind, { ...payload, message_reference: invalid }, userId, otherId)).toBe(false);
+    }
+  });
+}
+
+describe("Current officer forwarding restrictions", () => {
+  const reference = {
+    type: 1,
+    message_id: ideaId,
+    channel_id: otherId,
+  };
+
+  const forwarded = {
+    ...officer,
+    content: "# 📣 KITHUB、新企画の予感！！！\nテスト",
+    message_reference: reference,
+  };
+
+  it("accepts a current officer message with a valid forward", () => {
+    expect(isValidMessagePayload(
+      "officer", forwarded, userId, otherId,
+    )).toBe(true);
+  });
+
+  it.each([
+    ["wrong message", { ...reference, message_id: userId }],
+    ["wrong channel", { ...reference, channel_id: userId }],
+    ["wrong type", { ...reference, type: 0 }],
+    ["extra reference field", { ...reference, guild_id: userId }],
+  ] as const)("rejects a current officer forward with %s", (_, invalid) => {
+    expect(isValidMessagePayload(
+      "officer",
+      { ...forwarded, message_reference: invalid },
+      userId,
+      otherId,
+    )).toBe(false);
+  });
+
+  it("rejects a forward without a configured idea channel", () => {
+    expect(isValidMessagePayload(
+      "officer", forwarded, userId,
+    )).toBe(false);
+  });
+
+  it("rejects a forwarded message with unsafe mentions", () => {
+    expect(isValidMessagePayload(
+      "officer",
+      {
+        ...forwarded,
+        allowed_mentions: { parse: ["everyone"] },
+      },
+      userId,
+      otherId,
+    )).toBe(false);
+  });
+
+  it("rejects a forwarded message with extra payload fields", () => {
+    expect(isValidMessagePayload(
+      "officer",
+      { ...forwarded, embeds: [] },
+      userId,
+      otherId,
+    )).toBe(false);
+  });
+
+  it("rejects an oversized forwarded message", () => {
+    expect(isValidMessagePayload(
+      "officer",
+      {
+        ...forwarded,
+        content: forwarded.content + "a".repeat(2000),
+      },
+      userId,
+      otherId,
+    )).toBe(false);
   });
 });

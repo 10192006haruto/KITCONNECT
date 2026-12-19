@@ -89,7 +89,7 @@ function harness(options = {}) {
   let lockReleases = 0;
   let locked = false;
   let failColumn = options.failColumn || "";
-  let publishedMessage;
+  let publishedMessage = options.existingProjectMessage;
   let threadCreated = false;
   let apiFailed = false;
   let responseLost = false;
@@ -268,7 +268,20 @@ function harness(options = {}) {
           } else if (payload.path === "/users/@me") {
             data = { id: otherId };
           } else if (payload.path.startsWith(`/channels/${sid(11)}/messages?`)) {
-            data = [{ id: ideaId, author: { id: userId }, content: "体験会を開きたい" }];
+            data = [{
+              id: ideaId,
+              author: { id: userId },
+              content: "体験会を開きたい",
+              ...(options.ideaPoll ? {
+                poll: {
+                  question: { text: "参加したい？" },
+                  answers: [
+                    { answer_id: 1, poll_media: { text: "はい" } },
+                    { answer_id: 2, poll_media: { text: "いいえ" } },
+                  ],
+                },
+              } : {}),
+            }];
           } else if (payload.path.startsWith(`/channels/${projectChannel}/messages?`)) {
             data = publishedMessage ? [publishedMessage] : [];
           } else if (payload.path === `/channels/${projectChannel}/messages`) {
@@ -842,9 +855,172 @@ for (const [action, expected] of [["venue_required", "会場調整中"], ["venue
     const posts = h.calls.filter(call => call.payload.path === `/channels/${projectChannel}/messages`);
     assert.equal(posts.length, 1);
     assert.match(posts[0].payload.payload.content, new RegExp(expected));
+    assert.deepEqual(posts[0].payload.payload.message_reference, { type: 1, message_id: ideaId, channel_id: sid(11) });
     assert.equal(h.publish(), 0);
   });
 }
+
+function projectPosts(h) {
+  return h.calls.filter(call =>
+    call.payload.path === `/channels/${projectChannel}/messages` &&
+    call.payload.method === "POST"
+  );
+}
+
+function projectSourceLink(id = ideaId) {
+  return `https://discord.com/channels/${guildId}/${sid(11)}/${id}`;
+}
+
+function existingProject(overrides = {}) {
+  return {
+    id: projectMessage,
+    author: { id: otherId },
+    content: [
+      "## 企画下書き",
+      `[🔗 元のアイデアを見る](${projectSourceLink()})`,
+    ].join("\n"),
+    ...overrides,
+  };
+}
+
+test("forwards normal project ideas with safe mentions", () => {
+  const h = harness({ project: true });
+
+  assert.equal(h.receive().success, true);
+  assert.equal(h.ideas[1][2], "PROJECT_CREATED");
+
+  const posts = projectPosts(h);
+  assert.equal(posts.length, 1);
+
+  const payload = posts[0].payload.payload;
+
+  assert.deepEqual(payload.message_reference, {
+    type: 1,
+    message_id: ideaId,
+    channel_id: sid(11),
+  });
+  assert.ok(payload.content.includes(
+    "元のアイデアを転送しました。",
+  ));
+  assert.deepEqual(payload.allowed_mentions, { parse: [] });
+});
+
+test("publishes poll ideas without forwarding", () => {
+  const h = harness({
+    project: true,
+    ideaPoll: true,
+  });
+
+  assert.equal(h.receive().success, true);
+  assert.equal(h.ideas[1][2], "PROJECT_CREATED");
+
+  const posts = projectPosts(h);
+  assert.equal(posts.length, 1);
+
+  const payload = posts[0].payload.payload;
+
+  assert.equal(payload.message_reference, undefined);
+  assert.ok(payload.content.includes("体験会を開きたい"));
+  assert.ok(payload.content.endsWith(
+    `[🔗 元のアイデアを見る](${projectSourceLink()})`,
+  ));
+  assert.ok(!payload.content.includes(
+    "元のアイデアを転送しました。",
+  ));
+  assert.deepEqual(payload.allowed_mentions, { parse: [] });
+});
+
+for (const [format, overrides] of [
+  ["forward", {
+    content: "## 企画下書き\n元のアイデアを転送しました。",
+    message_reference: {
+      type: 1,
+      message_id: ideaId,
+      channel_id: sid(11),
+    },
+  }],
+  ["current link", {}],
+  ["legacy link", {
+    content: `## 企画下書き\n元の投稿 <${projectSourceLink()}>`,
+  }],
+]) {
+  test(`recovers a project with ${format} without reposting`, () => {
+    const h = harness({
+      project: true,
+      existingProjectMessage: existingProject(overrides),
+    });
+
+    assert.equal(h.receive().success, true);
+    assert.equal(h.ideas[1][2], "PROJECT_CREATED");
+    assert.deepEqual(h.ideas[1].slice(12, 14), [
+      projectMessage,
+      projectMessage,
+    ]);
+    assert.equal(projectPosts(h).length, 0);
+    assert.equal(h.publish(), 0);
+  });
+}
+
+for (const [reason, reference] of [
+  ["wrong message", {
+    type: 1,
+    message_id: sid(99),
+    channel_id: sid(11),
+  }],
+  ["wrong channel", {
+    type: 1,
+    message_id: ideaId,
+    channel_id: projectChannel,
+  }],
+  ["wrong type", {
+    type: 0,
+    message_id: ideaId,
+    channel_id: sid(11),
+  }],
+]) {
+  test(`rejects project recovery with ${reason} despite a valid link`, () => {
+    const h = harness({
+      project: true,
+      existingProjectMessage: existingProject({
+        id: sid(98),
+        message_reference: reference,
+      }),
+    });
+
+    assert.equal(h.receive().success, true);
+    assert.equal(h.ideas[1][2], "PROJECT_CREATED");
+    assert.equal(projectPosts(h).length, 1);
+    assert.equal(h.ideas[1][12], projectMessage);
+  });
+}
+
+for (const [reason, overrides] of [
+  ["another idea", {
+    content: [
+      "## 企画下書き",
+      `[🔗 元のアイデアを見る](${projectSourceLink(sid(99))})`,
+    ].join("\n"),
+  }],
+  ["another author", {
+    author: { id: userId },
+  }],
+]) {
+  test(`does not recover a project belonging to ${reason}`, () => {
+    const h = harness({
+      project: true,
+      existingProjectMessage: existingProject({
+        id: sid(98),
+        ...overrides,
+      }),
+    });
+
+    assert.equal(h.receive().success, true);
+    assert.equal(h.ideas[1][2], "PROJECT_CREATED");
+    assert.equal(projectPosts(h).length, 1);
+    assert.equal(h.ideas[1][12], projectMessage);
+  });
+}
+
 for (const failColumn of ["project_message_id", "project_thread_id"]) {
   test(`resumes publication after failed ${failColumn} save`, () => {
     const h = harness({ project: true, failColumn });

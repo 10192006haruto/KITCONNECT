@@ -10,6 +10,8 @@ function prepareOfficerDiscussion(ideas, idea, record, discord) {
     `https://discord.com/channels/${discord.guildId}/${discord.channelId}/${idea.id}`;
 
   const sourceLine = `元の投稿 <${sourceUrl}>`;
+  const forwardedSourceLine =
+    `[🔗 元のアイデアを見る](${sourceUrl})`;
 
   let messageId = record.officerMessageId;
 
@@ -56,12 +58,20 @@ function prepareOfficerDiscussion(ideas, idea, record, discord) {
     const quoteBudget =
       2000 - before.length - after.length - 2;
 
-    const quote = buildOfficerQuote(
-      idea.content || title,
-      quoteBudget,
-    );
+    const shouldForward = !idea.poll;
 
-    const content = [before, quote, after].join("\n");
+    const excerpt = shouldForward
+      ? "元のアイデアを転送しました。"
+      : buildOfficerQuote(
+          idea.content || title,
+          quoteBudget,
+        );
+
+    const content = [before, excerpt, after].join("\n");
+
+    if (content.length > 2000) {
+      throw new Error("役員向け投稿の文字数上限を超えています。");
+    }
 
     const message = postIdeaCheckMessage(
       channelId,
@@ -70,6 +80,15 @@ function prepareOfficerDiscussion(ideas, idea, record, discord) {
       {
         nonce: `o${idea.id}`,
         content,
+        ...(shouldForward
+          ? {
+              message_reference: {
+                type: 1,
+                message_id: idea.id,
+                channel_id: discord.channelId,
+              },
+            }
+          : {}),
         allowed_mentions: { parse: [] },
       },
       item => {
@@ -78,9 +97,20 @@ function prepareOfficerDiscussion(ideas, idea, record, discord) {
           return false;
         }
 
+        const reference = item.message_reference;
+
+        const forwarded =
+          reference?.type === 1 &&
+          reference.message_id === idea.id &&
+          reference.channel_id === discord.channelId;
+
         const legacy =
           content.startsWith("## 開催準備の確認\n") &&
-          content.endsWith(sourceLine);
+          (
+            forwarded ||
+            content.endsWith(sourceLine) ||
+            content.endsWith(forwardedSourceLine)
+          );
 
         const current =
           content.startsWith("# 📣 KITHUB、新企画の予感！！！\n") &&
@@ -88,7 +118,10 @@ function prepareOfficerDiscussion(ideas, idea, record, discord) {
             `\n- [📨 元のアイデア投稿](${sourceUrl})\n`,
           );
 
-        return legacy || current;
+        return (
+          (legacy || current) &&
+          (reference == null || forwarded)
+        );
       },
     );
 
