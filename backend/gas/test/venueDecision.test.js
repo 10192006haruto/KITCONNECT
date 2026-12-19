@@ -89,7 +89,7 @@ function harness(options = {}) {
   let lockReleases = 0;
   let locked = false;
   let failColumn = options.failColumn || "";
-  let publishedMessage;
+  let publishedMessage = options.publishedMessage;
   let projectNotice;
   let threadCreated = false;
   let apiFailed = false;
@@ -270,7 +270,7 @@ function harness(options = {}) {
           } else if (payload.path === "/users/@me") {
             data = { id: otherId };
           } else if (payload.path.startsWith(`/channels/${sid(11)}/messages?`)) {
-            data = [{ id: ideaId, author: { id: userId }, content: "体験会を開きたい" }];
+            data = [{ id: ideaId, author: { id: userId }, content: "体験会を開きたい", ...options.sourceMessage }];
           } else if (payload.path.startsWith(`/channels/${projectChannel}/messages?`)) {
             data = publishedMessage ? [publishedMessage] : [];
           } else if (payload.path === `/channels/${projectChannel}/messages`) {
@@ -849,7 +849,14 @@ for (const [action, expected] of [["venue_required", "会場：調整中"], ["ve
     const posts = h.calls.filter(call => call.payload.path === `/channels/${projectChannel}/messages`);
     assert.equal(posts.length, 1);
     assert.match(posts[0].payload.payload.content, new RegExp(expected));
-    assert.deepEqual(posts[0].payload.payload.message_reference, { type: 1, message_id: ideaId, channel_id: sid(11) });
+    const payload = posts[0].payload.payload;
+    assert.equal(Object.hasOwn(payload, "message_reference"), false);
+    assert.ok(payload.content.includes("\n> 体験会を開きたい\n"));
+    assert.ok(payload.content.endsWith(
+      `[🔗 元のアイデアを見る](https://discord.com/channels/${guildId}/${sid(11)}/${ideaId})`
+    ));
+    assert.ok(payload.content.length <= 2000);
+    assert.deepEqual(payload.allowed_mentions, { parse: [] });
     assert.equal(h.publish(), 0);
   });
 }
@@ -1228,4 +1235,92 @@ test("recovers a lost project notice response without duplicate posts", () => {
   assert.equal(h.publish(), 1);
   assert.equal(h.ideas[1][2], "PROJECT_CREATED");
   assert.equal(h.calls.filter(call => call.payload.path === noticePath && call.payload.method === "POST").length, 1);
+});
+
+
+test("quotes poll ideas in project publications without forwarding", () => {
+  const h = harness({
+    project: true,
+    sourceMessage: {
+      content: "体験会を開きたい\nみんなで交流したい",
+      poll: { question: { text: "参加しますか？" } },
+    },
+  });
+
+  assert.equal(h.receive().success, true);
+  assert.equal(h.ideas[1][2], "PROJECT_CREATED");
+
+  const posts = h.calls.filter(call =>
+    call.payload.path === `/channels/${projectChannel}/messages` &&
+    call.payload.method === "POST"
+  );
+
+  assert.equal(posts.length, 1);
+  const payload = posts[0].payload.payload;
+
+  assert.equal(Object.hasOwn(payload, "message_reference"), false);
+  assert.ok(payload.content.includes("> 体験会を開きたい\n> みんなで交流したい"));
+  assert.ok(payload.content.endsWith(
+    `[🔗 元のアイデアを見る](https://discord.com/channels/${guildId}/${sid(11)}/${ideaId})`
+  ));
+});
+
+test("truncates long project quotes while preserving links and suppressing mentions", () => {
+  const h = harness({
+    project: true,
+    sourceMessage: {
+      content: "体験会を開きたい\n" + "@everyone **交流** 😀\n".repeat(300),
+    },
+  });
+
+  assert.equal(h.receive().success, true);
+  assert.equal(h.ideas[1][2], "PROJECT_CREATED");
+
+  const post = h.calls.find(call =>
+    call.payload.path === `/channels/${projectChannel}/messages` &&
+    call.payload.method === "POST"
+  );
+
+  const payload = post.payload.payload;
+
+  assert.ok(payload.content.length <= 2000);
+  assert.ok(payload.content.includes("@\u200Beveryone"));
+  assert.ok(!payload.content.includes("@everyone"));
+  assert.ok(payload.content.includes("\\*\\*交流\\*\\*"));
+  assert.ok(payload.content.includes("…\n"));
+  assert.deepEqual(payload.allowed_mentions, { parse: [] });
+  assert.equal(Object.hasOwn(payload, "message_reference"), false);
+  assert.ok(payload.content.endsWith(
+    `[🔗 元のアイデアを見る](https://discord.com/channels/${guildId}/${sid(11)}/${ideaId})`
+  ));
+});
+
+test("recovers a legacy forwarded project without duplicate publication", () => {
+  const h = harness({
+    project: true,
+    publishedMessage: {
+      id: projectMessage,
+      author: { id: otherId },
+      content: "## 企画下書き\n旧形式の企画",
+      message_reference: {
+        type: 1,
+        message_id: ideaId,
+        channel_id: sid(11),
+      },
+    },
+  });
+
+  assert.equal(h.receive().success, true);
+  assert.equal(h.ideas[1][2], "PROJECT_CREATED");
+  assert.deepEqual(
+    h.ideas[1].slice(12, 14),
+    [projectMessage, projectMessage]
+  );
+
+  assert.equal(h.calls.filter(call =>
+    call.payload.path === `/channels/${projectChannel}/messages` &&
+    call.payload.method === "POST"
+  ).length, 0);
+
+  assert.equal(h.publish(), 0);
 });

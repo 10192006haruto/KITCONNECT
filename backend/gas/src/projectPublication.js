@@ -239,13 +239,10 @@ function publishProject_(
       "",
       `[💬 元の話し合いを見る](https://discord.com/channels/${settings.guildId}/${threadId})`,
     ].join("\n");
-    const content = source.poll
-      ? buildIdeaCheckMessageContent(
-          draft + "\n\n元のアイデア：",
-          (source.content || "").replace(/@/g, "@\u200B"),
-          sourceLine,
-        )
-      : draft;
+    const before = draft + "\n\n元のアイデア：";
+    const quoteBudget = 2000 - before.length - sourceLine.length - 2;
+    const quote = buildOfficerQuote(source.content || title, quoteBudget);
+    const content = buildIdeaCheckMessageContent(before, quote, sourceLine);
     const message = postIdeaCheckMessage(
       projectChannelId,
       ideaId,
@@ -254,15 +251,6 @@ function publishProject_(
         nonce: `p${ideaId}`,
         content,
         allowed_mentions: { parse: [] },
-        ...(source.poll
-          ? {}
-          : {
-              message_reference: {
-                type: 1,
-                message_id: ideaId,
-                channel_id: channelId,
-              },
-            }),
       },
       (item) =>
         typeof item.content === "string" &&
