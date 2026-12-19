@@ -1,6 +1,6 @@
 # はぶぽむ
 
-![はぶぽむの紹介](/images/habupomu.png)
+![はぶぽむの紹介](/images/kitconnect-hatch.png)
 
 **「これやりたい！」を、みんなで「やってみよう！」に。**
 
