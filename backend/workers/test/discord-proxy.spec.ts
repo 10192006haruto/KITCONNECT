@@ -80,7 +80,7 @@ const announcementPayload = {
 function send(
   operation: object,
   authorization = `Bearer ${env.WORKER_GAS_SHARED_SECRET}`,
-  bindings: typeof env = env,
+  bindings: typeof env & { DISCORD_IDEA_STICKER_IDS?: string; DISCORD_PROJECT_STICKER_IDS?: string; DISCORD_PROJECT_STICKER_ID?: string } = env,
 ) {
   return worker.fetch(
     new IncomingRequest(
@@ -748,6 +748,114 @@ describe("Discord proxy authorization", () => {
     expect(url).toBe(`${api}${target}/messages`);
     expect(options?.method).toBe("POST");
     expect(options?.body).toBe(JSON.stringify(payload));
+  });
+
+  const ideaStickerIds = [
+    "1582692748551651381",
+    "1582692748551651382",
+    "1582692748551651383",
+  ];
+  const projectStickerId = "1582692748551651384";
+  const rocketStickerId = "1582692748551651385";
+  const stickerEnv = {
+    ...env,
+    DISCORD_IDEA_STICKER_IDS: ideaStickerIds.join(","),
+    DISCORD_PROJECT_STICKER_IDS: [projectStickerId, rocketStickerId].join(","),
+  };
+
+  it.each([0, 1, 2])("selects configured idea celebration sticker %d", async (index) => {
+    const random = vi.spyOn(Math, "random").mockReturnValue((index + 0.5) / 3);
+    try {
+      const upstream = mockLookups([ideaChannel, { id: messageId }]);
+      const response = await send({
+        method: "POST", path: messages, payload: announcementPayload,
+      }, undefined, stickerEnv);
+      expect(await response.json()).toMatchObject({ status: 200 });
+      expect(JSON.parse(String(upstream.mock.calls[1][1]?.body))).toEqual({
+        ...announcementPayload, sticker_ids: [ideaStickerIds[index]],
+      });
+      expect(upstream).toHaveBeenCalledTimes(2);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it.each([projectStickerId, rocketStickerId])(
+    "adds the selected project celebration sticker %s including forwards",
+    async (stickerId) => {
+      const random = vi.spyOn(Math, "random").mockReturnValue(
+        stickerId === projectStickerId ? 0.25 : 0.75,
+      );
+      try {
+        const payload = {
+          ...projectPayload,
+          message_reference: { type: 1, message_id: messageId, channel_id: channelId },
+        };
+        const upstream = mockLookups([projectChannel, { id: messageId }]);
+        const response = await send({
+          method: "POST", path: `/channels/${projectId}/messages`, payload,
+        }, undefined, stickerEnv);
+        expect(await response.json()).toMatchObject({ status: 200 });
+        expect(JSON.parse(String(upstream.mock.calls[1][1]?.body))).toEqual({
+          ...payload, sticker_ids: [stickerId],
+        });
+        expect(upstream).toHaveBeenCalledTimes(2);
+      } finally {
+        random.mockRestore();
+      }
+    },
+  );
+
+  it("supports the earlier single project sticker variable", async () => {
+    const upstream = mockLookups([projectChannel, { id: messageId }]);
+    const response = await send({
+      method: "POST", path: `/channels/${projectId}/messages`, payload: projectPayload,
+    }, undefined, { ...env, DISCORD_PROJECT_STICKER_ID: projectStickerId });
+    expect(await response.json()).toMatchObject({ status: 200 });
+    expect(JSON.parse(String(upstream.mock.calls[1][1]?.body))).toEqual({
+      ...projectPayload, sticker_ids: [projectStickerId],
+    });
+  });
+
+  it("keeps officer posts free of celebration stickers", async () => {
+    const upstream = mockLookups([officerChannel, { id: messageId }]);
+    const response = await send({
+      method: "POST", path: `/channels/${officerId}/messages`, payload: officerPayload,
+    }, undefined, stickerEnv);
+    expect(await response.json()).toMatchObject({ status: 200 });
+    expect(JSON.parse(String(upstream.mock.calls[1][1]?.body))).toEqual(officerPayload);
+  });
+
+  it("does not allow a caller to inject an arbitrary sticker", async () => {
+    const upstream = mockLookups([ideaChannel]);
+    const response = await send({
+      method: "POST", path: messages,
+      payload: { ...announcementPayload, sticker_ids: [projectStickerId] },
+    }, undefined, stickerEnv);
+    expect(response.status).toBe(403);
+    expect(upstream).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries the original message after a definite sticker rejection", async () => {
+    const upstream = mockLookups([ideaChannel]);
+    upstream.mockResolvedValueOnce(Response.json({ code: 10060 }, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ id: messageId }));
+    const response = await send({
+      method: "POST", path: messages, payload: announcementPayload,
+    }, undefined, stickerEnv);
+    expect(await response.json()).toMatchObject({ status: 200 });
+    expect(JSON.parse(String(upstream.mock.calls[2][1]?.body))).toEqual(announcementPayload);
+    expect(upstream).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not retry a potentially uncertain upstream failure", async () => {
+    const upstream = mockLookups([ideaChannel]);
+    upstream.mockResolvedValueOnce(Response.json({}, { status: 503 }));
+    const response = await send({
+      method: "POST", path: messages, payload: announcementPayload,
+    }, undefined, stickerEnv);
+    expect(await response.json()).toMatchObject({ status: 503 });
+    expect(upstream).toHaveBeenCalledTimes(2);
   });
 
   it("allows recovery of an existing discussion thread",
