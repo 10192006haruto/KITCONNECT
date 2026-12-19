@@ -49,7 +49,7 @@ export async function checkGasApi(env: GasEnv) {
 export async function sendGasAction(
   env: GasEnv,
   data: GasPayload,
-): Promise<{ success: boolean; code: string; message?: string }> {
+): Promise<{ success: boolean; code: string; message?: string; threadUrl?: string }> {
   const url = env.GAS_WEB_APP_URL;
   const secret = env.INTERNAL_SHARED_SECRET;
 
@@ -149,6 +149,7 @@ export async function sendGasAction(
       success?: boolean;
       code?: string;
       message?: string;
+      thread_url?: string;
     };
 
     const isVenueAction =
@@ -168,7 +169,20 @@ export async function sendGasAction(
         (isVenueAction && result.code === "ALREADY_DECIDED")
       )
     ) {
-      return { success: result.success, code: result.code, message: result.message };
+      const base = {
+        success: result.success,
+        code: result.code,
+        message: result.message,
+      };
+      if (data.action === "interest" && result.success && result.thread_url !== undefined) {
+        // The public discussion thread is created from its source message.
+        const expectedUrl = `https://discord.com/channels/${data.guild_id}/${data.idea_id}`;
+        if (result.thread_url !== expectedUrl) {
+          return { success: false, code: "GAS_REJECTED" };
+        }
+        return { ...base, threadUrl: expectedUrl };
+      }
+      return base;
     }
     if (
       isVenueAction ||

@@ -408,6 +408,68 @@ describe("Button Interactions", () => {
     expect(JSON.parse(mockFetch.mock.calls[1][1].body).content).toBe(result.message);
   });
 
+  it.each([
+    [0, "🎉 ようこそ！waiwaiの世界へ！！！"],
+    [0.99, "👀 おっ、君も気になっちゃったか〜！"],
+  ])("参加成功時は本人へ歓迎文とリンクボタンを返す：%s", async (randomValue, title) => {
+    const random = vi.spyOn(Math, "random").mockReturnValue(randomValue);
+    try {
+      const threadUrl = `https://discord.com/channels/${guildId}/${ideaId}`;
+      const mockFetch = vi.fn()
+        .mockResolvedValueOnce(Response.json({
+          success: true, code: "OK", message: "参加成功", thread_url: threadUrl,
+        }))
+        .mockResolvedValueOnce(new Response(null, { status: 204 }));
+      vi.stubGlobal("fetch", mockFetch);
+      const { request, testEnv } = await createButtonRequest();
+      testEnv.INTERACTIONS_TEST_MODE = "false";
+      const ctx = createExecutionContext();
+      const response = await worker.fetch(request, testEnv, ctx);
+      expect(await response.json()).toEqual({ type: 5, data: { flags: 64 } });
+      await waitOnExecutionContext(ctx);
+
+      const body = JSON.parse(mockFetch.mock.calls[1][1].body);
+      expect(body.content).toContain(`# ${title}`);
+      expect(body.content).toContain("ちょっと話を聞くだけでも大歓迎");
+      expect(body.allowed_mentions).toEqual({ parse: [] });
+      expect(body.components).toEqual([{
+        type: 1,
+        components: [{
+          type: 2,
+          style: 5,
+          label: "さっそく混ざりに行く！！",
+          emoji: { name: "🚀" },
+          url: threadUrl,
+        }],
+      }]);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it.each([
+    "https://example.com/channels/123/456",
+    `https://discord.com/channels/${userId}/${ideaId}`,
+    `https://discord.com/channels/${guildId}/${userId}`,
+    `https://discord.com/channels/${guildId}/${ideaId}?redirect=1`,
+  ])("想定外のスレッドURLはリンクボタンに使用しない：%s", async (threadUrl) => {
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({
+        success: true, code: "OK", message: "参加成功", thread_url: threadUrl,
+      }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", mockFetch);
+    const { request, testEnv } = await createButtonRequest();
+    testEnv.INTERACTIONS_TEST_MODE = "false";
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(request, testEnv, ctx);
+    expect(await response.json()).toEqual({ type: 5, data: { flags: 64 } });
+    await waitOnExecutionContext(ctx);
+    const body = JSON.parse(mockFetch.mock.calls[1][1].body);
+    expect(body.content).toContain("参加状態を確認できませんでした");
+    expect(body.components).toBeUndefined();
+  });
+
   it("対象外のサーバーを拒否する", async () => {
     const mockFetch = vi.fn();
     vi.stubGlobal("fetch", mockFetch);

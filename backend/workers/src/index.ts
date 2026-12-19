@@ -2,7 +2,7 @@ import { checkDiscordApi } from "./discord-api";
 import { handleDiscordRequest } from "./discord-proxy";
 import { sendGasAction } from "./gas-api";
 import { parseIdeaInteraction } from "./interaction";
-import { updateInteractionResponse } from "./interaction-response";
+import { buildInterestWelcomeMessage, updateInteractionResponse } from "./interaction-response";
 
 interface WorkerEnv {
   DISCORD_PUBLIC_KEY: string;
@@ -219,17 +219,24 @@ export default {
               ? "参加状態を確認できませんでした。時間をおいて再度お試しください。"
               : "会場判断の結果を確認できませんでした。時間をおいて再度お試しください。";
 
+            const welcomeThreadUrl = !testMode &&
+              action.action === "interest" && result.success
+              ? result.threadUrl
+              : undefined;
             let content = result.message || fallback;
             if (testMode) {
               content = result.success
                 ? "✅ 接続テスト成功！操作データをGASで受信しました。"
                 : "❌ 接続テストに失敗しました。";
+            } else if (welcomeThreadUrl) {
+              content = buildInterestWelcomeMessage();
             }
 
             await updateInteractionResponse(
               applicationId,
               token,
               content,
+              welcomeThreadUrl,
             );
           } catch {
             console.error("Interaction processing failed.");

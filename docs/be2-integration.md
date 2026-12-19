@@ -8,7 +8,7 @@
 - `backend/workers/src/discord-proxy.ts` は `POST /internal/discord` を受け、メンバー確認の `GET /guilds/{guild_id}/members/{user_id}` と参加の `PUT /channels/{thread_id}/thread-members/{user_id}` を認可条件を満たす場合に限りDiscordに転送する。
 - GASの `INTERNAL_SHARED_SECRET` とWorkersの同名のシークレットを揃える。GASからWorkersへの認証には別の共有シークレットを使う。GASとWorkersの両方で `GAS_TO_WORKER_SECRET` に同じ値を設定する。旧設定名 `WORKER_GAS_SHARED_SECRET` は正規の設定が未設定または空の場合の互換用とする。詳細は [Secrets管理仕様書](secrets.md) を参照する。
 - Workersの `GAS_WEB_APP_URL` を共有開発GASのWebアプリの `/exec` URLに設定する。`INTERACTIONS_TEST_MODE=false` で `interest` の業務処理が有効になる。
-- GASからのJSON応答には `success`、`code`、`message`、成功時の `thread_url` が含まれる。Workersは `message` を操作者だけの応答に反映する。
+- GASからのJSON応答には `success`、`code`、`message`、成功時の `thread_url` が含まれる。Workersは操作者だけに結果を通知する。参加成功時は `thread_url` が対象アイデアとサーバーに一致する場合、はぶぽむの歓迎メッセージと議論用スレッドに直接移動するリンクボタンを返す。旧バージョンのGASがURLを返さない場合は従来の `message` を表示する。
 
 ## Worker側の認可（INF-5）
 
