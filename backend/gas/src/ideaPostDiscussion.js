@@ -54,7 +54,7 @@ function prepareIdeaCheckDiscussions(ideas, candidates, settings) {
       );
     }
 
-    prepareOfficerDiscussion(ideas, idea, record, threadId, discord);
+    prepareOfficerDiscussion(ideas, idea, record, discord);
   }
 }
 
