@@ -561,7 +561,7 @@ describe("Discord proxy authorization", () => {
     expectOnlyLookups(upstream, [thread, "/users/@me"]);
   });
 
-  it("rejects posting to project threads", async () => {
+  it("rejects project drafts posted to project threads", async () => {
     const upstream = mockLookups([projectThread, bot]);
 
     const result = await send({

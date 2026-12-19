@@ -30,7 +30,7 @@ export function isValidContent(
 
 export function readNonceIdeaId(
   value: unknown,
-  prefix: "a" | "i" | "o" | "v" | "p",
+  prefix: "a" | "i" | "o" | "v" | "p" | "n",
 ): string | null {
   if (
     typeof value !== "string" ||
@@ -249,6 +249,57 @@ const currentVenueContent = [
   "ボタンを押して、次のステップに進もう！",
 ].join("\n");
 
+// Keep approved project copy in sync with GAS projectPublication.js.
+
+const projectPublicationTitles = [
+  "🎉 KITHUB、新企画始動！！！",
+  "🚀 ついに動き出したぞーーー！！！",
+  "🎬 KITHUB、新エピソード制作決定！！！",
+  "🔥 祭りの準備が始まりました。",
+  "📖 KITHUBの歴史に新たな１ページ！！",
+  "💥 おいおいおい、本当に始まっちゃったぞ！！",
+  "🌍 世界を変えるかもしれない企画、始動！！",
+  "🐣 アイデア、爆誕！！！！",
+];
+
+const projectPublicationEndings = [
+  "みんなでwaiwaiしながら、企画を育てていこうぜ！！！",
+  "ここまで来たら、やるしかないよなぁ！？",
+  "さあ、俺たちの本気を見せてやろうぜ！！！",
+  "5分でも、少人数でも、面白ければ全部OK！！！",
+  "思いついた人も、集まった人も、みんな最高だ！！",
+  "KITHUBの可能性は無限大だああああ！！！",
+  "一人の「やりたい！」が、みんなの挑戦になりました。",
+  "ここから伝説を作っていこうぜ！！！",
+];
+
+const projectPublicationThoughts = [
+  "なお、BOTは開催日を楽しみに待っています。",
+  "企画の成功を祈っております。全力で。",
+  "ここまで来た君たち、なかなかやるじゃん。",
+  "KITHUBの新しい歴史を観測中……",
+  "この企画を見届けるまで、BOTは眠れません。",
+];
+
+const projectNoticeLines = [
+  "# 🙌 一緒にやりたい人、大募集！！！",
+  "",
+  "- 参加してみたい！",
+  "- 企画を手伝いたい！",
+  "- これなら教えられるぞ！",
+  "- もっと面白いこと思いついた！",
+  "",
+  "どんな関わり方でも大歓迎！！！",
+  "",
+  "## 🏁 開催に向けて準備しよう！",
+  "",
+  "- [ ] 主催者を決める",
+  "- [ ] 開催日時を決める",
+  "- [ ] 開催内容を決める",
+  "- [ ] 仲間を集める",
+  "- [ ] waiwaiする！！！",
+];
+
 const commonMessageKeys = [
   "content",
   "nonce",
@@ -354,8 +405,21 @@ export function isValidMessagePayload(
 
       return ideaId !== null &&
         hasValidForwardPayload(payload, ideaId, ideaChannelId) &&
-        content.startsWith("## 企画下書き\n") &&
+        (content.startsWith("## 企画下書き\n") ||
+          projectPublicationTitles.some(title => content.startsWith(`# ${title}\n`))) &&
         hasNoMentions(payload.allowed_mentions);
+    }
+
+    case "project_thread": {
+      const threadId = readNonceIdeaId(payload.nonce, "n");
+      return threadId === channelId &&
+        hasExactKeys(payload, commonMessageKeys) &&
+        hasNoMentions(payload.allowed_mentions) &&
+        projectPublicationEndings.some(ending =>
+          projectPublicationThoughts.some(thought =>
+            content === [...projectNoticeLines, "", ending, "", `-# ${thought}`].join("\n"),
+          ),
+        );
     }
 
     default:

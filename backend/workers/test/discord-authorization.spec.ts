@@ -107,7 +107,7 @@ describe("Discord channel permission matrix", () => {
     project:           [true, true, true, true, false],
     discussion_thread: [true, true, true, false, true],
     officer_thread:    [true, true, true, false, false],
-    project_thread:    [true, false, false, false, false],
+    project_thread:    [true, true, true, false, false],
   };
 
   const cases = Object.entries(matrix).flatMap(
