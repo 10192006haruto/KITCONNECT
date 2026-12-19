@@ -180,7 +180,8 @@ function publishProject_(
     SpreadsheetApp.flush();
   };
   const sourceUrl = `https://discord.com/channels/${settings.guildId}/${channelId}/${ideaId}`;
-  const sourceLine = `[🔗 元のアイデアを見る](${sourceUrl})`;
+  const sourceLine = `🔗 [元のアイデアを見る](${sourceUrl})`;
+  const legacySourceLine = `[🔗 元のアイデアを見る](${sourceUrl})`;
   let messageId = row[columns.project_message_id];
   if (!messageId) {
     const source = fetchNewIdeaCheckMessages(
@@ -236,13 +237,17 @@ function publishProject_(
       ending,
       "",
       `-# ${thought}`,
-      "",
-      `[💬 元の話し合いを見る](https://discord.com/channels/${settings.guildId}/${threadId})`,
     ].join("\n");
     const before = draft + "\n\n元のアイデア：";
-    const quoteBudget = 2000 - before.length - sourceLine.length - 2;
+    const after = [
+      "",
+      `## 💬 [元の話し合いを見る](https://discord.com/channels/${settings.guildId}/${threadId})`,
+      "",
+      `## ${sourceLine}`,
+    ].join("\n");
+    const quoteBudget = 2000 - before.length - after.length - 2;
     const quote = buildOfficerQuote(source.content || title, quoteBudget);
-    const content = buildIdeaCheckMessageContent(before, quote, sourceLine);
+    const content = buildIdeaCheckMessageContent(before, quote, after);
     const message = postIdeaCheckMessage(
       projectChannelId,
       ideaId,
@@ -262,6 +267,7 @@ function publishProject_(
           item.message_reference.message_id === ideaId &&
           item.message_reference.channel_id === channelId) ||
           item.content.endsWith(sourceLine) ||
+          item.content.endsWith(legacySourceLine) ||
           item.content.endsWith(`元の投稿 <${sourceUrl}>`)),
     );
     messageId = readIdeaCheckId(message.id, "企画公開投稿ID");
