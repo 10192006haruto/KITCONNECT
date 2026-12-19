@@ -90,6 +90,7 @@ function harness(options = {}) {
   let locked = false;
   let failColumn = options.failColumn || "";
   let publishedMessage;
+  let projectNotice;
   let threadCreated = false;
   let apiFailed = false;
   let responseLost = false;
@@ -157,6 +158,7 @@ function harness(options = {}) {
   }
 
   const context = vm.createContext({
+    Math: Object.assign(Object.create(Math), { random: options.random || Math.random }),
     Utilities: {
       Charset: { UTF_8: "utf8" },
       computeHmacSha256Signature(message, secret) {
@@ -280,6 +282,11 @@ function harness(options = {}) {
             assert.equal(payload.payload.name, "体験会を開きたい");
             if (threadCreated) { status = 400; code = 160004; }
             else { threadCreated = true; data = { id: projectMessage }; }
+          } else if (payload.path.startsWith(`/channels/${projectMessage}/messages?`)) {
+            data = projectNotice ? [projectNotice] : [];
+          } else if (payload.path === `/channels/${projectMessage}/messages`) {
+            projectNotice = { id: sid(99), author: { id: otherId }, ...payload.payload };
+            data = projectNotice;
           } else if (payload.path === `/channels/${projectMessage}`) {
             data = { id: projectMessage, parent_id: projectChannel };
           } else { throw new Error(`Unexpected request: ${payload.path}`); }
@@ -832,7 +839,7 @@ test("preserves decision failures in the receiver response", () => {
   assertReleased(h);
 });
 
-for (const [action, expected] of [["venue_required", "会場調整中"], ["venue_not_required", "会場を借りない"]]) {
+for (const [action, expected] of [["venue_required", "会場：調整中"], ["venue_not_required", "会場を借りない"]]) {
   test(`publishes one project for ${action}`, () => {
     const h = harness({ project: true });
     assert.equal(h.receive({ action }).success, true);
@@ -1194,4 +1201,31 @@ test("recovers publication through a repeated venue interaction", () => {
   ).length, 1);
 
   assertReleased(h, 4);
+});
+
+test("selects project copy independently and publishes one thread notice", () => {
+  const values = [0, 0.99, 0.4, 0.25, 0.99];
+  const h = harness({ project: true, random: () => values.shift() });
+  assert.equal(h.receive().success, true);
+  const post = h.calls.find(call => call.payload.path === `/channels/${projectChannel}/messages`);
+  const notice = h.calls.find(call => call.payload.path === `/channels/${projectMessage}/messages`);
+  assert.ok(post.payload.payload.content.startsWith("# 🎉 KITHUB、新企画始動！！！"));
+  assert.ok(post.payload.payload.content.includes("ここから伝説を作っていこうぜ！！！"));
+  assert.ok(post.payload.payload.content.includes("-# ここまで来た君たち、なかなかやるじゃん。"));
+  assert.ok(notice.payload.payload.content.includes("さあ、俺たちの本気を見せてやろうぜ！！！"));
+  assert.ok(notice.payload.payload.content.includes("-# この企画を見届けるまで、BOTは眠れません。"));
+  assert.equal(notice.payload.payload.nonce, `n${projectMessage}`);
+  assert.equal(values.length, 0);
+  assert.equal(h.publish(), 0);
+});
+
+test("recovers a lost project notice response without duplicate posts", () => {
+  const noticePath = `/channels/${projectMessage}/messages`;
+  const h = harness({ project: true, loseResponsePath: noticePath });
+  assert.equal(h.receive().success, true);
+  assert.equal(h.ideas[1][2], "VENUE_DECIDED");
+  assert.deepEqual(h.ideas[1].slice(12, 14), [projectMessage, projectMessage]);
+  assert.equal(h.publish(), 1);
+  assert.equal(h.ideas[1][2], "PROJECT_CREATED");
+  assert.equal(h.calls.filter(call => call.payload.path === noticePath && call.payload.method === "POST").length, 1);
 });

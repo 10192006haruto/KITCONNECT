@@ -100,6 +100,8 @@ const channelPermissions: Readonly<
   ],
   project_thread: [
     "get_channel",
+    "list_messages",
+    "send_message",
   ],
 };
 

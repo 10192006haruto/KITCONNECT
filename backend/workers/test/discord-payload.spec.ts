@@ -404,3 +404,18 @@ for (const [kind, payload] of [["officer", officer], ["project", project]] as co
     }
   });
 }
+
+it("accepts only approved project thread notices bound to the destination thread", () => {
+  const content = [
+    "# 🙌 一緒にやりたい人、大募集！！！", "",
+    "- 参加してみたい！", "- 企画を手伝いたい！", "- これなら教えられるぞ！", "- もっと面白いこと思いついた！", "",
+    "どんな関わり方でも大歓迎！！！", "", "## 🏁 開催に向けて準備しよう！", "",
+    "- [ ] 主催者を決める", "- [ ] 開催日時を決める", "- [ ] 開催内容を決める", "- [ ] 仲間を集める", "- [ ] waiwaiする！！！", "",
+    "みんなでwaiwaiしながら、企画を育てていこうぜ！！！", "", "-# なお、BOTは開催日を楽しみに待っています。",
+  ].join("\n");
+  const payload = { ...common, content, nonce: `n${ideaId}` };
+  expect(isValidMessagePayload("project_thread", payload, ideaId)).toBe(true);
+  expect(isValidMessagePayload("project_thread", payload, otherId)).toBe(false);
+  expect(isValidMessagePayload("project_thread", { ...payload, content: content + "@everyone" }, ideaId)).toBe(false);
+  expect(isValidMessagePayload("project_thread", { ...payload, allowed_mentions: { parse: ["everyone"] } }, ideaId)).toBe(false);
+});
