@@ -9,7 +9,7 @@ export interface DiscordApiResult {
 
 export async function requestDiscordApi(
   token: string,
-  method: "GET" | "POST" | "PUT",
+  method: "GET" | "POST" | "PUT" | "PATCH",
   path: string,
   payload?: object,
   signal: AbortSignal = AbortSignal.timeout(15_000),

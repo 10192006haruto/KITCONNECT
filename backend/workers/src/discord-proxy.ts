@@ -28,6 +28,7 @@ import {
 import {
   isRecord,
   isValidMessagePayload,
+  isValidProjectEditPayload,
   isValidThreadPayload,
 } from "./discord-payload";
 
@@ -41,7 +42,7 @@ interface DiscordProxyEnv extends DiscordAuthorizationEnv {
 }
 
 type DiscordRequest = {
-  method: "GET" | "POST" | "PUT";
+  method: "GET" | "POST" | "PUT" | "PATCH";
   path: string;
   payload?: object;
 };
@@ -284,6 +285,29 @@ export async function handleDiscordRequest(
       return discordResponse(channelResult);
     }
 
+    if (target.kind === "edit_message") {
+      if (!isValidProjectEditPayload(payload) || !target.messageId) {
+        return deny("invalid_message_payload", target.kind);
+      }
+      const existing = await requestDiscordApi(token, "GET", path, undefined, signal);
+      const botResult = await requestDiscordApi(token, "GET", "/users/@me", undefined, signal);
+      const projectThread = await requestDiscordApi(token, "GET", `/channels/${target.messageId}`, undefined, signal);
+      const current = existing.data;
+      const bot = botResult.data;
+      if (existing.status !== 200 || !isRecord(current) ||
+          current.id !== target.messageId || current.channel_id !== channelId ||
+          !isRecord(current.author) || !isRecord(bot) || botResult.status !== 200 ||
+          bot.bot !== true || !isDiscordId(bot.id) || current.author.id !== bot.id ||
+          current.webhook_id || !isRecord(payload) ||
+          !isValidProjectEditPayload({ content: current.content, allowed_mentions: { parse: [] } }) ||
+          typeof current.content !== "string" || typeof payload.content !== "string" ||
+          current.content.split("\n", 1)[0] !== payload.content.split("\n", 1)[0] ||
+          projectThread.status !== 200 ||
+          resolveChannelKind(target.messageId, projectThread.data, config, bot.id) !== "project_thread") {
+        return deny("operation_not_allowed", target.kind);
+      }
+    }
+
     const stickerId = target.kind === "send_message"
       ? selectCelebrationSticker(kind, env)
       : undefined;
@@ -365,14 +389,15 @@ function isDiscordRequest(
   if (
     (method !== "GET" &&
       method !== "POST" &&
-      method !== "PUT") ||
+      method !== "PUT" &&
+      method !== "PATCH") ||
     typeof path !== "string" ||
     /\s/.test(path)
   ) {
     return false;
   }
 
-  return method === "POST"
+  return method === "POST" || method === "PATCH"
     ? isRecord(payload)
     : payload === undefined;
 }

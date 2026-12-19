@@ -99,15 +99,17 @@ describe("Discord channel permission matrix", () => {
     "send_message",
     "create_thread",
     "add_thread_member",
+    "get_message",
+    "edit_message",
   ];
 
   const matrix: Record<DiscordChannelKind, boolean[]> = {
-    idea:              [false, true, true, true, false],
-    officer:           [true, true, true, true, false],
-    project:           [true, true, true, true, false],
-    discussion_thread: [true, true, true, false, true],
-    officer_thread:    [true, true, true, false, false],
-    project_thread:    [true, true, true, false, false],
+    idea:              [false, true, true, true, false, false, false],
+    officer:           [true, true, true, true, false, false, false],
+    project:           [true, true, true, true, false, true, true],
+    discussion_thread: [true, true, true, false, true, false, false],
+    officer_thread:    [true, true, true, false, false, false, false],
+    project_thread:    [true, true, true, false, false, false, false],
   };
 
   const cases = Object.entries(matrix).flatMap(
