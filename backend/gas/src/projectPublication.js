@@ -66,7 +66,8 @@ function publishProject_(table, ideaId, settings, channelId, projectChannelId, d
     sheet.getRange(current.rowNumber, columns[column] + 1).setNumberFormat("@").setValue(value);
     SpreadsheetApp.flush();
   };
-  const sourceLine = `元の投稿 <https://discord.com/channels/${settings.guildId}/${channelId}/${ideaId}>`;
+  const sourceUrl = `https://discord.com/channels/${settings.guildId}/${channelId}/${ideaId}`;
+  const sourceLine = `[🔗 元のアイデアを見る](${sourceUrl})`;
   let messageId = row[columns.project_message_id];
   if (!messageId) {
     const source = fetchNewIdeaCheckMessages(channelId, ideaId.replace(/[1-9]0*$/, digits => String(Number(digits[0]) - 1) + "9".repeat(digits.length - 1)), discord.worker).find(message => message.id === ideaId);
@@ -74,12 +75,13 @@ function publishProject_(table, ideaId, settings, channelId, projectChannelId, d
     const title = buildIdeaCheckTitle(source).replace(/@/g, "@\u200B");
     const content = buildIdeaCheckMessageContent(
       `## 企画下書き\n**${title}**\n発案者: <@${authorId}>\nやりたいこと:`,
-      (source.content || "").replace(/@/g, "@\u200B"),
-      ["主催者: 相談中", "日時: 相談中", "最低開催人数: 相談中", "開催形式: 相談中", "内容: 相談中", required === "TRUE" ? "会場調整中" : "会場を借りない", `元の議論 <https://discord.com/channels/${settings.guildId}/${threadId}>`, sourceLine].join("\n"),
+      source.poll ? (source.content || "").replace(/@/g, "@\u200B") : "元のアイデアを転送しました。",
+      ["主催者: 相談中", "日時: 相談中", "最低開催人数: 相談中", "開催形式: 相談中", "内容: 相談中", required === "TRUE" ? "会場調整中" : "会場を借りない", `[💬 元の議論を見る](https://discord.com/channels/${settings.guildId}/${threadId})`, ...(source.poll ? [sourceLine] : [])].join("\n"),
     );
     const message = postIdeaCheckMessage(projectChannelId, ideaId, discord, {
       nonce: `p${ideaId}`, content, allowed_mentions: { parse: [] },
-    }, item => item.content?.startsWith("## 企画下書き\n") && item.content.endsWith(sourceLine));
+      ...(source.poll ? {} : { message_reference: { type: 1, message_id: ideaId, channel_id: channelId } }),
+    }, item => item.content?.startsWith("## 企画下書き\n") && ((item.message_reference?.type === 1 && item.message_reference.message_id === ideaId && item.message_reference.channel_id === channelId) || item.content.endsWith(sourceLine) || item.content.endsWith(`元の投稿 <${sourceUrl}>`)));
     messageId = readIdeaCheckId(message.id, "企画公開投稿ID");
     save("project_message_id", messageId);
   }

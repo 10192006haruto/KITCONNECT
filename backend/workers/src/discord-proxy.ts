@@ -271,7 +271,7 @@ export async function handleDiscordRequest(
 
     if (
       target.kind === "send_message" &&
-      !isValidMessagePayload(kind, payload, channelId)
+      !isValidMessagePayload(kind, payload, channelId, config.ideaChannelId)
     ) {
       return deny("invalid_message_payload", target.kind);
     }

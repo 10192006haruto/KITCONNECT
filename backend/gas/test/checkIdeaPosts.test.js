@@ -35,6 +35,7 @@ function harness({
   lockFailure = false,
   releaseFailure = false,
   clock = null,
+  random = Math.random,
 } = {}) {
   const settings = [
     ["key", "value"], ["guild_id", guildId],
@@ -123,6 +124,7 @@ function harness({
     };
   }
   const context = vm.createContext({
+    Math: Object.assign(Object.create(Math), { random }),
     ...(clock ? {
       Date: class extends Date {
         static now() { return clock(); }
@@ -221,7 +223,7 @@ function harness({
 
       if (method === "POST" && pathname.endsWith("/threads")) {
         assert.equal(pathname, `/channels/${ideaChannel}/messages/${ideaId}/threads`);
-        assert.equal(payload.name, ideaContent.slice(0, 100).trim());
+        assert.equal(payload.name, ideaContent.trim().split(/\r?\n/, 1)[0].trim().slice(0, 100).trim());
         if (threadError) {
           const { status, code } = threadError;
           threadError = null;
@@ -247,6 +249,7 @@ function harness({
         assert.equal(body.nonce, `o${ideaId}`);
         assert.deepEqual(body.allowed_mentions, { parse: [] });
         assert.ok(body.content.includes("開催準備の確認"));
+        assert.deepEqual(body.message_reference, { type: 1, message_id: ideaId, channel_id: ideaChannel });
         assert.ok(body.content.length <= 2000);
 
         officerCounts.message++;
@@ -370,6 +373,45 @@ test("creates one thread and initial notice for a title-only idea across repeate
   assert.deepEqual(h.postCounts, { thread: 1, notice: 1, announcement: 1 });
 });
 
+test("selects the announcement and button independently without duplicate replies", () => {
+  const values = [0, 0, 0, 0, 0.99];
+  const h = harness({ random: () => values.shift() });
+  h.run();
+  const reply = h.entries.get(ideaChannel).find(message => message.id === announcementId);
+  assert.equal(reply.content, "👀 おっ、なんか面白そうなアイデアが来たぞ！！ちょっとでも気になったら、一緒に話してみよ〜！");
+  const button = reply.components[0].components[0];
+  assert.equal(button.label, "凸る！！！");
+  assert.equal(button.emoji.name, "🏃");
+  assert.equal(button.custom_id, `interest:${ideaId}`);
+  h.run();
+  assert.equal(h.postCounts.announcement, 1);
+  assert.equal(values.length, 0);
+});
+
+test("chooses independent initial notice variants and quotes all lines", () => {
+  const values = [0, 0.99, 0.5, 0, 0];
+  const h = harness({ ideaContent: "1行目\n2行目 @everyone", random: () => values.shift() });
+  h.run();
+  const content = h.entries.get(ideaId)[0].content;
+  assert.ok(content.startsWith("# 🫶 なんかwaiwaiしそうだぞーーー！！！\n"));
+  assert.ok(content.includes("## 🎉 おもろそうなことは、みんなでやるに限る！！"));
+  assert.ok(content.includes("-# とりあえず喋ればなんとかなる説。"));
+  assert.ok(content.includes("> 1行目\n> 2行目 @\u200Beveryone"));
+  assert.equal(values.length, 0);
+});
+
+test("reuses an old-format notice even if its sheet ID is missing", () => {
+  const h = harness();
+  h.entries.get(ideaId).push({
+    id: noticeId,
+    author: { id: botId },
+    content: `## 議論をはじめよう\n元の投稿 <https://discord.com/channels/${guildId}/${ideaChannel}/${ideaId}>`,
+  });
+  h.run();
+  assert.equal(h.postCounts.notice, 0);
+  assert.equal(h.ideas[1][5], noticeId);
+});
+
 test("preserves legacy announcement values while completing the initial notice", () => {
   const h = harness({ storedIdeaId: ideaId });
   const legacyAnnouncementId = sid(100);
@@ -387,7 +429,7 @@ test("fits mention-heavy excerpts in the initial notice while keeping the source
   assert.equal(h.run().length, 1);
   const notice = h.entries.get(ideaId)[0].content;
   assert.ok(notice.includes("…\n"));
-  assert.ok(notice.endsWith(`元の投稿 <https://discord.com/channels/${guildId}/${ideaChannel}/${ideaId}>`));
+  assert.ok(notice.endsWith(`[🔗 元のアイデアを見る](https://discord.com/channels/${guildId}/${ideaChannel}/${ideaId})`));
   assert.equal(h.checkpoint(), replyId);
 });
 

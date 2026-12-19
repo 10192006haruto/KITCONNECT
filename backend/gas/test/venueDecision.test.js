@@ -842,6 +842,7 @@ for (const [action, expected] of [["venue_required", "会場調整中"], ["venue
     const posts = h.calls.filter(call => call.payload.path === `/channels/${projectChannel}/messages`);
     assert.equal(posts.length, 1);
     assert.match(posts[0].payload.payload.content, new RegExp(expected));
+    assert.deepEqual(posts[0].payload.payload.message_reference, { type: 1, message_id: ideaId, channel_id: sid(11) });
     assert.equal(h.publish(), 0);
   });
 }

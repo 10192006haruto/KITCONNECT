@@ -91,7 +91,7 @@ function joinIdeaThread_(interaction) {
     return {
       ok: true,
       threadUrl,
-      message: `議論用スレッドはこちらです。\n${threadUrl}`,
+      message: `[💬 議論用スレッドに参加する](${threadUrl})`,
     };
   } catch (error) {
     console.error(
