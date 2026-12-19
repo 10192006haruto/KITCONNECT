@@ -1,28 +1,124 @@
-# KITPIONEER
+# はぶぽむ
 
-## README
-This is a [Next.js](https://nextjs.org/) project bootstrapped with [create-next-app](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
-### Getting Started
-First, run the development server:
-```
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
-​
-Open [http://localhost:3000](http://localhost:3000/) with your browser to see the result.
-You can start editing the page by modifying `app/page.tsx.` The page auto-updates as you edit the file.
-This project uses `next/font` to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+**「これやりたい！」を、みんなで「やってみよう！」に。**
 
-### Learn More
-To learn more about Next.js, take a look at the following resources:
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-You can [check out the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-Deploy on Vercel
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## はぶぽむとは？
+
+はぶぽむは、Discord上でアイデアを気軽に共有し、仲間と一緒に企画を立ち上げることができるプロダクトです。
+
+ちょっとした思いつきが、誰かとの会話につながり、やがて一つの活動になる。
+
+そんなきっかけを作るために開発しました。
+
+## なぜ作ったの？
+
+KITHUBで活動する中で、こんな課題がありました。
+
+- 興味はあるけど、なかなか活動に参加できない
+- アイデアを発信しても、他のメンバーから反応が得られにくい
+- 反応が少ないことで、役員でさえアイデアを発信しづらい雰囲気がある
+- 他のメンバーが何に興味を持っているのか分からない
+- やりたいことがあっても、どう企画につなげればいいか分からない
+
+せっかくアイデアを発信しても、誰からも反応がなければ、次のアイデアを発信することへのハードルは高くなってしまいます。
+
+そこで、アイデアを発信すること自体が歓迎され、そこから自然と仲間が集まり、企画へと発展していく仕組みを作りたいと考えました。
+
+役員かどうか、技術力があるかどうかに関係なく、誰もが気軽に「これやりたい！」と言える場所にしたい。
+
+そんな思いから、はぶぽむが生まれました。
+
+## 何ができるの？
+
+### 1. アイデアを投稿する
+
+「こんなことをやってみたい！」と思ったら、Discordに投稿するだけ。
+
+アイデアについて話し合う場所が自動で作られます。
+
+### 2. 興味のあるアイデアに参加する
+
+気になるアイデアを見つけたら、ボタンを押して議論に参加できます。
+
+同じことに興味を持つ仲間と出会うきっかけになります。
+
+### 3. 企画の準備をする
+
+投稿されたアイデアは役員にも共有されます。
+
+会場を借りる必要があるかなど、企画を進めるために必要な確認ができます。
+
+### 4. アイデアを企画につなげる
+
+必要な確認が終わると、企画を進めるためのスレッドが自動で作られます。
+
+思いつきを投稿するところから、実際の活動に向けた準備までをサポートします。
+
+## はぶぽむならではの工夫
+
+### アイデアの誕生を一緒にお祝い！
+
+アイデアや企画が生まれたとき、はぶぽむがオリジナルスタンプでお祝いします。
+
+ちょっとした遊び心を取り入れることで、アイデアを発信する楽しさや、仲間と活動するワクワク感を大切にしています。
+
+### Discordだけで完結する体験
+
+新しいアプリのインストールやサービスへの登録は必要ありません。
+
+普段使っているDiscord上で、アイデアの発信から仲間集め、企画の準備まで進められます。
+
+### 企画をみんなで育てる
+
+企画スレッド内で `!企画更新` コマンドを使用することで、開催日時や開催内容、ステータスなどを更新できる機能も開発しています。
+
+話し合いで決まったことを企画情報に反映し、活動の実現につなげます。
+
+## 使用技術
+
+| 役割 | 技術 |
+|---|---|
+| ユーザーが操作する場所 | Discord |
+| 裏側の処理 | Google Apps Script |
+| APIの受信・中継 | Cloudflare Workers |
+| データの保存 | Googleスプレッドシート |
+| Discordとの連携 | Discord REST API v10 |
+| 開発言語 | JavaScript / TypeScript |
+| 開発ツール | clasp / Wrangler |
+| バージョン管理 | Git / GitHub |
+| 自動テスト・CI | Node.js Test Runner / Vitest / GitHub Actions |
+
+## 安心して使える仕組み
+
+便利なだけでなく、安心して利用できる仕組みづくりにも取り組んでいます。
+
+- 開発環境と本番環境を分ける
+- 正しい送信元からのリクエストか確認する
+- システム同士の通信を認証する
+- Botが操作できる範囲を必要最低限にする
+- 役員だけが行える操作を制限する
+- パスワードや認証情報をGitHubに公開しない
+
+## ディレクトリ構成
+
+- `backend/gas/`：Google Apps Scriptの処理
+- `backend/workers/`：Cloudflare Workersの処理
+- `docs/`：仕様書・開発手順・運用手順
+- `.github/`：自動テストなどの開発管理設定
+- `frontend/`：初期プロトタイプのフロントエンド
+
+## 開発環境のセットアップ
+
+詳しくは [開発環境構築手順](docs/setup.md) をご覧ください。
+
+## 現在の開発状況
+
+現在、MVPの開発・動作検証を行い、本番公開に向けた準備を進めています。
+
+## はぶぽむが目指すもの
+
+小さな思いつきでも、誰かにとっては面白いアイデアかもしれません。
+
+一人の「やってみたい」が、仲間と一緒に挑戦するきっかけになる。
+
+はぶぽむは、そんなつながりが自然と生まれる場所を目指しています。
